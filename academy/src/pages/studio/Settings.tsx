@@ -55,7 +55,7 @@ export default function Settings() {
       <SingleSignOn />
       {msg && <p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="card space-y-3 p-5">
+        <section className="card min-w-0 space-y-3 p-5">
           <h2 className="font-bold">Certificate</h2>
           <div><label className="label" htmlFor="an">Academy name (top of the certificate)</label><input id="an" className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
           <div><label className="label" htmlFor="sn">Signed by</label><input id="sn" className="input" placeholder="e.g. Prince Acquah" value={signer} onChange={(e) => setSigner(e.target.value)} /></div>
@@ -75,7 +75,7 @@ export default function Settings() {
           </div>
           <button className="btn-primary" onClick={() => save()} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save"}</button>
         </section>
-        <section className="card p-5">
+        <section className="card min-w-0 p-5">
           <h2 className="mb-3 font-bold">Preview</h2>
           <div className="rounded-xl border-4 border-double border-accent/40 bg-white p-6 text-center text-[#1c1c1e]">
             <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#b8471f]">{name || "MadeEA Academy"}</p>
@@ -113,6 +113,28 @@ const SESSION_CHOICES: { hours: number; label: string }[] = [
 
 interface SignIn { name: string; email: string; method: string; at: string; job_title: string | null; department: string | null; hub_role: string | null }
 
+interface RoleChange {
+  name: string; email: string | null; changed_by_name: string | null; source: "academy" | "executive_os"; what: string;
+  old_value: string | null; new_value: string | null; old_academy_role: string | null; new_academy_role: string | null; at: string;
+}
+
+const HUB_ROLE: Record<string, string> = { owner: "Owner", admin: "Admin", manager: "Manager", employee: "Team member", ea: "Team member" };
+const ACAD_ROLE: Record<string, string> = { admin: "Admin", trainer: "Trainer", learner: "Learner", default: "Executive OS mapping" };
+
+/** One line for a role change (0113): what changed, and where. */
+function describeChange(c: RoleChange): string {
+  const hub = (v: string | null) => (v ? HUB_ROLE[v] ?? v : "none");
+  const acad = (v: string | null) => (v ? ACAD_ROLE[v] ?? v : "none");
+  switch (c.what) {
+    case "partner": return c.new_value === "yes" ? "Marked as Partner in Executive OS" : "Partner removed in Executive OS";
+    case "role": return `Executive OS role: ${hub(c.old_value)} → ${hub(c.new_value)}`;
+    case "joined": return `Added to Executive OS as ${hub(c.new_value)}`;
+    case "removed": return "Removed from Executive OS";
+    case "academy_role": return `Academy role: ${acad(c.old_value)} → ${acad(c.new_value)}`;
+    default: return c.what;
+  }
+}
+
 function SingleSignOn() {
   const { me } = useAuth();
   const s = useSettings();
@@ -122,6 +144,16 @@ function SingleSignOn() {
   const [hours, setHours] = useState(720);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const roles = useQuery({
+    queryKey: ["role-change-log"],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("acad_role_change_log", { p_limit: 12 });
+      if (error) throw error;
+      return (data ?? []) as RoleChange[];
+    },
+    retry: false,
+  });
 
   const log = useQuery({
     queryKey: ["sign-in-log"],
@@ -151,6 +183,7 @@ function SingleSignOn() {
       setConn({ state: "ok", ms, at: r.checked_at });
     }
     void log.refetch();
+    void roles.refetch();
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void checkConnection(); }, []);
@@ -174,7 +207,7 @@ function SingleSignOn() {
 
   return (
     <div className="mb-5 grid gap-4 lg:grid-cols-2">
-      <section className="card p-5 lg:col-span-2">
+      <section className="card min-w-0 p-5 lg:col-span-2">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <KeyRound size={16} className="text-accent-soft" /><h2 className="font-bold">Single sign-on</h2>
           <span className="ml-auto">
@@ -217,15 +250,43 @@ function SingleSignOn() {
               </table>
             </div>
           )}
+
+        <h3 className="mb-2 mt-5 text-sm font-bold">Role changes</h3>
+        {roles.isLoading ? <p className="text-sm text-faint">Loading…</p>
+          : roles.isError ? <p className="text-sm text-faint">Role changes appear once database update 0113 has run.</p>
+          : (roles.data ?? []).length === 0 ? <p className="text-sm text-faint">No role changes recorded yet. Changes in Executive OS (role, Partner, joining or leaving) and in Learners appear here.</p>
+          : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[40rem] text-sm">
+                <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Person</th><th className="pb-2 font-semibold">Change</th><th className="pb-2 font-semibold">Academy role</th><th className="pb-2 font-semibold">By</th><th className="pb-2 font-semibold">When</th></tr></thead>
+                <tbody>
+                  {(roles.data ?? []).map((c, i) => {
+                    const before = c.old_academy_role ? ACAD_ROLE[c.old_academy_role] ?? c.old_academy_role : "No access";
+                    const after = c.new_academy_role ? ACAD_ROLE[c.new_academy_role] ?? c.new_academy_role : "No access";
+                    return (
+                      <tr key={i} className="border-t border-border">
+                        <td className="py-2 pr-3"><p className="font-medium">{c.name}</p>{c.email && <p className="text-xs text-faint">{c.email}</p>}</td>
+                        <td className="py-2 pr-3">{describeChange(c)}<span className="block text-xs text-faint">{c.source === "academy" ? "In the academy" : "In Executive OS"}</span></td>
+                        <td className="py-2 pr-3">{before === after ? <span className="text-xs text-faint">No change ({after})</span> : <span className={c.new_academy_role === "admin" ? "chip-accent" : "chip"}>{before} → {after}</span>}</td>
+                        <td className="py-2 pr-3 text-muted">{c.changed_by_name ?? "System"}</td>
+                        <td className="py-2 text-muted" title={new Date(c.at).toLocaleString()}>{ago(c.at)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
       </section>
 
-      <section className="card p-5">
+      <section className="card min-w-0 p-5">
         <div className="mb-3 flex items-center gap-2"><Users size={16} className="text-accent-soft" /><h2 className="font-bold">Accounts and roles</h2></div>
         <ul className="mb-4 space-y-1.5 text-sm">
           {tick("Everyone with an Executive OS team account can open the academy")}
           {tick("Name, role, job title and department are copied from Executive OS at each sign-in")}
           {tick("Removed from Executive OS means no access to the academy, within 5 minutes")}
           {tick("Client portal accounts can't sign in")}
+          {tick("Every role change is logged, with who made it (see Role changes above)")}
         </ul>
         <table className="w-full text-sm">
           <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Executive OS</th><th className="pb-2 font-semibold">Academy role</th></tr></thead>
@@ -238,7 +299,7 @@ function SingleSignOn() {
         <p className="mt-3 text-xs text-faint">Mark someone as a Partner in Executive OS (Admin, Team). To make someone a trainer or admin in the academy only, change their role in Learners; their Executive OS role stays the same.</p>
       </section>
 
-      <section className="card p-5">
+      <section className="card min-w-0 p-5">
         <div className="mb-3 flex items-center gap-2"><ShieldCheck size={16} className="text-accent-soft" /><h2 className="font-bold">Sign-in rules</h2></div>
         <fieldset className="space-y-2">
           <legend className="label">Who can still sign in with a password</legend>
