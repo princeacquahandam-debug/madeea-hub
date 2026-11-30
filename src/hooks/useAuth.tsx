@@ -4,6 +4,7 @@ import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 import { clearLocalWorkspaceData } from "@/lib/localData";
 import { USER } from "@/data/seed";
 import { useMadeline } from "@/store/madeline";
+import { ACADEMY_URL } from "@/lib/academy";
 
 interface SessionUser {
   /* Needed to tell "sent by me" from "sent by the agency" in the client
@@ -36,7 +37,12 @@ interface AuthState {
   recovering: boolean;
   /** Set the password during recovery, then leave recovery mode. */
   completePasswordReset: (newPassword: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  /**
+   * Sign out. relay (default true) also signs the person out of MadeEA Academy
+   * in this browser: one sign-out for both apps (Abder's Phase 1, 30 Nov 2026).
+   * The page passes through academy.madeea.io/signout and comes back here.
+   */
+  signOut: (opts?: { relay?: boolean }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -152,7 +158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(error.message || "Could not set your password.");
       setRecovering(false);
     },
-    async signOut() {
+    async signOut(opts?: { relay?: boolean }) {
       if (supabase) await supabase.auth.signOut();
       // Revoking server access is only half of it, the browser still holds
       // transcripts, prep packets and cached rows. Clear both, and do it even if
@@ -164,6 +170,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       useMadeline.getState().clearTurns();
       queryClient.clear();
       setUser(null);
+      /* One sign-out for both apps: the Academy keeps its own session on its
+         own site, so the browser passes through its /signout, which ends that
+         session and sends the person straight back to sign in here. */
+      if (supabase && opts?.relay !== false) {
+        window.location.href = `${ACADEMY_URL}/signout?next=${encodeURIComponent(`${window.location.origin}/`)}`;
+      }
     },
     /* Every piece of state the object above reads. `loading` in particular:
        leaving it out froze the context on its first value and the app sat on

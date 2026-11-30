@@ -38,7 +38,11 @@ export interface Person {
   user_id: string; name: string; email: string; hub_role: string; role: Role; region: string | null; team: string | null;
   paths_assigned: number; lessons_total: number; lessons_done: number; certificates: number; last_active: string | null;
 }
-export interface Settings { workspace_id: string; academy_name: string; signer_name: string | null; signer_title: string | null; signature_path: string | null }
+export interface Settings {
+  workspace_id: string; academy_name: string; signer_name: string | null; signer_title: string | null; signature_path: string | null;
+  /** 0112: who may still sign in with a password, and how long a session lasts (hours). */
+  password_signin?: "everyone" | "admins"; session_hours?: number;
+}
 
 export const LEVELS: { value: Level; label: string }[] = [
   { value: "beginner", label: "Beginner" },

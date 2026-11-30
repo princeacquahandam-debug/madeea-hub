@@ -26,7 +26,7 @@ export default function Admin() {
   /* Each person's zone from Settings, so booking a handover across the team
      does not start with "what time is it for you?" (Reich's testing, 20 Oct 2026). */
   const { data: memberZones = {} } = useMemberTimeZones(members.map((m) => m.user_id));
-  const { setRole, remove, setFunction } = useMemberMutations();
+  const { setRole, remove, setFunction, setDetails } = useMemberMutations();
   const invite = useInviteMember();
   const [inviteRole, setInviteRole] = useState<MemberRole>("employee");
   const { data: tasks = [], isLoading: tasksLoading } = useTasks();
@@ -121,6 +121,13 @@ export default function Admin() {
     setNotice(null);
     setRole.mutate({ user_id, role }, {
       onError: () => setNotice({ kind: "err", text: "Couldn't update role. Your account may not have admin rights." }),
+    });
+  }
+
+  function changeDetails(user_id: string, patch: { job_title?: string | null; is_partner?: boolean }) {
+    setNotice(null);
+    setDetails.mutate({ user_id, patch }, {
+      onError: (e) => setNotice({ kind: "err", text: e instanceof Error ? e.message : "Couldn't save. Admin rights required." }),
     });
   }
 
@@ -357,6 +364,28 @@ export default function Admin() {
                       {m.name}
                       {m.is_me && <span className="pill bg-surface-2 text-[10px] text-faint">You</span>}
                     </p>
+                    {/* Job title and Partner (0112): copied to MadeEA Academy at each sign-in; Partners are Academy admins. */}
+                    {m.job_function && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <label className="sr-only" htmlFor={`title-${m.user_id}`}>Job title for {m.name}</label>
+                        <input
+                          id={`title-${m.user_id}`}
+                          key={`title-${m.user_id}-${m.job_title ?? ""}`}
+                          className="input h-7 w-44 py-0 text-xs"
+                          placeholder="Job title"
+                          maxLength={80}
+                          defaultValue={m.job_title ?? ""}
+                          onBlur={(e) => {
+                            const v = e.target.value.trim();
+                            if (v !== (m.job_title ?? "")) changeDetails(m.user_id, { job_title: v || null });
+                          }}
+                        />
+                        <label className="flex items-center gap-1.5 text-xs text-muted" title="Partners are admins in MadeEA Academy">
+                          <input type="checkbox" checked={!!m.is_partner} onChange={(e) => changeDetails(m.user_id, { is_partner: e.target.checked })} />
+                          Partner
+                        </label>
+                      </div>
+                    )}
                     <p className="text-xs text-faint">
                       Joined {fmtDate(m.joined_at)} · {m.open_tasks} open · {m.clients} clients
                       {memberZones[m.user_id] && (

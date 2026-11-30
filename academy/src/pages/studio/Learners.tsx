@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Mail, Search, UserPlus, Users, X } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Copy, Mail, Search, UserPlus, Users, X } from "lucide-react";
 import { fmtDate, pct, usePeople, type Person, type Role } from "@/lib/api";
 import { errText, supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
@@ -109,6 +109,7 @@ export default function Learners() {
           </table>
         </div>
       )}
+      {isAdmin && <PendingInvites />}
       {invite && <InviteDialog onClose={() => setInvite(false)} />}
     </>
   );
@@ -121,64 +122,144 @@ function EditCell({ value, can, placeholder, onSave }: { value: string | null; c
 }
 
 /**
- * New people get a MadeEA account through the Hub's own invite (same
- * accounts for both apps), with a starting password you pass on to them.
+ * Invitations (Abder's PRD 1, screen 3; 30 Nov 2026). The person gets an
+ * email with a one-time link, valid 14 days, where they set their own name
+ * and password. The same link can be copied here and sent another way
+ * (SI-3.6). People who already use Executive OS don't need one: they open
+ * the academy with Continue with Made/EA.
  */
 function InviteDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("learner");
+  const [sendEmail, setSendEmail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<{ link: string; emailed: boolean; emailError?: string } | null>(null);
 
   const send = async () => {
     setBusy(true); setErr(null);
-    const { data, error } = await supabase.functions.invoke("invite-member", { body: { email: email.trim(), password, role: "employee" } });
-    if (error || (data && (data as { error?: string }).error)) {
-      let m = (data as { error?: string } | null)?.error ?? error?.message ?? "Couldn't invite.";
-      try { const ctx = (error as { context?: Response } | null)?.context; if (ctx) m = ((await ctx.json()) as { error?: string }).error ?? m; } catch { /* keep m */ }
-      setErr(m.includes("already") ? "That person already has a MadeEA account; they're in the list. Change their Academy role there." : m);
-      setBusy(false);
-      return;
+    const { data, error } = await supabase.functions.invoke("academy-invite", {
+      body: { action: "create", email: email.trim(), full_name: name.trim(), role, send_email: sendEmail },
+    });
+    let r = data as { ok?: boolean; link?: string; emailed?: boolean; email_error?: string; error?: string } | null;
+    if (error) {
+      try { const ctx = (error as { context?: Response }).context; if (ctx) r = (await ctx.json()) as typeof r; } catch { /* keep r */ }
     }
-    if (role !== "learner") {
-      const { data: ppl } = await supabase.rpc("acad_people");
-      const p = (ppl as Person[] | null)?.find((x) => x.email.toLowerCase() === email.trim().toLowerCase());
-      if (p) await supabase.from("acad_members").upsert({ user_id: p.user_id, role }, { onConflict: "workspace_id,user_id" });
-    }
-    await qc.invalidateQueries({ queryKey: ["people"] });
     setBusy(false);
-    setDone(true);
+    if (!r?.ok || !r.link) { setErr(r?.error ?? "Couldn't create the invitation."); return; }
+    setDone({ link: r.link, emailed: !!r.emailed, emailError: r.email_error });
+    await qc.invalidateQueries({ queryKey: ["people"] });
+    await qc.invalidateQueries({ queryKey: ["invites"] });
   };
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={onClose}>
       <div className="card w-full max-w-md p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Invite">
-        <div className="mb-3 flex items-center"><h2 className="flex-1 text-lg font-bold">Invite to the Academy</h2><button className="btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button></div>
+        <div className="mb-3 flex items-center"><h2 className="flex-1 text-lg font-bold">Invite to the academy</h2><button className="btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button></div>
         {done ? (
-          <>
-            <p className="text-sm">Invited <b>{email}</b>. Send them their email and starting password; they sign in to the Hub or the Academy with it.</p>
-            <button className="btn-primary mt-4 w-full" onClick={onClose}>Done</button>
-          </>
+          <div className="space-y-3">
+            {done.emailed
+              ? <p className="rounded-lg bg-good/15 px-3 py-2 text-sm text-good">Invitation emailed to <b>{email.trim()}</b>.</p>
+              : <p className="rounded-lg bg-warn/15 px-3 py-2 text-sm text-warn">{done.emailError ?? "Not emailed."} Send them this link another way.</p>}
+            <div>
+              <p className="label">Invitation link · works once, valid 14 days</p>
+              <CopyLink link={done.link} />
+            </div>
+            <button className="btn-primary w-full" onClick={onClose}>Done</button>
+          </div>
         ) : (
           <div className="space-y-3">
             <div><label className="label" htmlFor="ie">Email</label><input id="ie" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-            <div><label className="label" htmlFor="ip">Starting password</label><input id="ip" className="input" type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
-              <p className="mt-1 text-xs text-faint">You choose it and pass it on. They can change it in the Hub's Settings.</p></div>
+            <div><label className="label" htmlFor="in">Full name (optional, they can change it)</label><input id="in" className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></div>
             <div><label className="label" htmlFor="ir">Academy role</label>
               <select id="ir" className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
                 <option value="learner">Learner: takes courses</option>
                 <option value="trainer">Trainer: builds courses and paths, sees progress</option>
                 <option value="admin">Admin: everything, plus roles and settings</option>
               </select></div>
-            <p className="text-xs text-faint">They also get a MadeEA Hub account as an employee, the same as inviting from the Hub's Admin Panel.</p>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />Email the invitation now</label>
+            <p className="text-xs text-faint">They set their own name and password from the link. Someone new also joins Executive OS as a team member. People who already use Executive OS don't need an invitation: they use Continue with Made/EA.</p>
             {err && <p className="text-sm text-accent-soft">{err}</p>}
-            <button className="btn-primary w-full" disabled={busy || !email.trim() || !password} onClick={send}>{busy ? "Inviting…" : "Invite"}</button>
+            <button className="btn-primary w-full" disabled={busy || !email.trim()} onClick={send}>{busy ? "Inviting…" : "Create invitation"}</button>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+function CopyLink({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { window.prompt("Copy this link:", link); }
+  };
+  return (
+    <div className="flex gap-2">
+      <input className="input num text-xs" value={link} readOnly onFocus={(e) => e.currentTarget.select()} aria-label="Invitation link" />
+      <button className="btn shrink-0" onClick={() => void copy()}>{copied ? <><Check size={14} />Copied</> : <><Copy size={14} />Copy</>}</button>
+    </div>
+  );
+}
+
+interface InviteRow { id: string; email: string; full_name: string | null; role: Role; token: string; created_at: string; expires_at: string; emailed_at: string | null; used_at: string | null; revoked_at: string | null }
+
+/** Invitations not yet accepted, with the link to copy (SI-3.6). */
+function PendingInvites() {
+  const qc = useQueryClient();
+  const inv = useQuery({
+    queryKey: ["invites"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("acad_invites")
+        .select("id, email, full_name, role, token, created_at, expires_at, emailed_at, used_at, revoked_at")
+        .is("used_at", null).is("revoked_at", null).order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
+      return (data ?? []) as InviteRow[];
+    },
+    retry: false,
+  });
+  const [copied, setCopied] = useState<string | null>(null);
+  if (inv.isError || !inv.data || inv.data.length === 0) return null;
+  const origin = window.location.origin;
+  const copy = async (row: InviteRow) => {
+    const link = `${origin}/invite/${row.token}`;
+    try { await navigator.clipboard.writeText(link); setCopied(row.id); setTimeout(() => setCopied(null), 2000); }
+    catch { window.prompt("Copy this link:", link); }
+  };
+  const cancel = async (row: InviteRow) => {
+    if (!window.confirm(`Cancel the invitation for ${row.email}? The link stops working.`)) return;
+    await supabase.rpc("acad_invite_revoke", { p_id: row.id });
+    await qc.invalidateQueries({ queryKey: ["invites"] });
+  };
+  return (
+    <section className="card mt-4 p-5">
+      <h2 className="mb-1 font-bold">Pending invitations</h2>
+      <p className="mb-3 text-sm text-muted">Not accepted yet. Copy a link to send it another way.</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[36rem] text-sm">
+          <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Person</th><th className="pb-2 font-semibold">Role</th><th className="pb-2 font-semibold">Status</th><th className="pb-2" /></tr></thead>
+          <tbody>
+            {inv.data.map((r) => {
+              const expired = new Date(r.expires_at).getTime() < Date.now();
+              return (
+                <tr key={r.id} className="border-t border-border">
+                  <td className="py-2 pr-3"><p className="font-medium">{r.full_name || r.email}</p>{r.full_name && <p className="text-xs text-faint">{r.email}</p>}</td>
+                  <td className="py-2 pr-3"><span className="chip">{ROLE_LABEL[r.role]}</span></td>
+                  <td className="py-2 pr-3 text-xs text-muted">{expired ? <span className="chip-warn">Expired</span> : <>{r.emailed_at ? "Emailed" : "Not emailed"} · expires {fmtDate(r.expires_at)}</>}</td>
+                  <td className="py-2 text-right">
+                    <div className="flex justify-end gap-1.5">
+                      {!expired && <button className="btn !h-8" onClick={() => void copy(r)}>{copied === r.id ? <><Check size={13} />Copied</> : <><Copy size={13} />Copy link</>}</button>}
+                      <button className="btn-ghost !h-8" onClick={() => void cancel(r)}>Cancel</button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

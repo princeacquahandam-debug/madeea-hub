@@ -1,6 +1,7 @@
 // Supabase Edge Function: academy-sso  (self-contained. Paste as-is)
 // POST (no body), Authorization: Bearer <Hub access token>
 //   -> { token_hash }
+// POST { check: true } -> { ok, connected, role, checked_at }   (no link made)
 //
 // One sign-in for the Hub and the Academy (Abder's roadmap, 16 Nov 2026).
 // The Hub calls this when someone clicks "Open MadeEA Academy", then opens
@@ -89,6 +90,14 @@ serveWithOrigins(async (req) => {
   const { data: me, error: meErr } = await asUser.rpc("acad_me");
   if (meErr) return json({ error: "The Academy isn't set up yet (run migration 0103)." }, 500);
   if (!me?.role) return json({ error: "The Academy is for the MadeEA team." }, 403);
+
+  /* { check: true }: Studio Settings' live connection check (30 Nov 2026).
+     Proves the whole path works (this function is up, Executive OS accepted
+     the caller's sign-in, their membership was read) without minting a link. */
+  const body = (await req.json().catch(() => ({}))) as { check?: unknown };
+  if (body?.check === true) {
+    return json({ ok: true, connected: true, role: me.role, checked_at: new Date().toISOString() });
+  }
 
   const admin = createClient(URL, SERVICE, { auth: { persistSession: false } });
   const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email: u.user.email });

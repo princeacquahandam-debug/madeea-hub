@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { useClientUser } from "@/hooks/useClientUser";
 import { useMyRole } from "@/data/hooks";
+import { ACADEMY_URL } from "@/lib/academy";
 import { MadelineProvider } from "@/hooks/useMadeline";
 import { AppShell } from "@/components/layout/AppShell";
 // Login and Dashboard are eager: Login is the gate before the shell, and
@@ -57,6 +58,26 @@ const AcademySso = lazy(() => import("@/pages/AcademySso"));
 
 const queryClient = new QueryClient();
 
+/** Ends this browser's Hub session, then returns to the Academy (or home). */
+function SignOutRelay() {
+  const { signOut } = useAuth();
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    const raw = new URLSearchParams(window.location.search).get("next");
+    let next = "/";
+    try {
+      if (raw) {
+        const u = new URL(raw, window.location.origin);
+        if ([new URL(ACADEMY_URL).origin, window.location.origin].includes(u.origin)) next = u.toString();
+      }
+    } catch { /* keep "/" */ }
+    signOut({ relay: false }).catch(() => undefined).finally(() => window.location.replace(next));
+  }, [signOut]);
+  return <div className="flex h-screen items-center justify-center text-faint">Signing you out…</div>;
+}
+
 function Gate() {
   const { user, loading, recovering } = useAuth();
   const { data: clientId, isLoading: clientLoading } = useClientUser(!!user);
@@ -89,6 +110,9 @@ function Gate() {
      them for anybody whose token is slow to resolve. */
   if (pathname === "/privacy") return <Suspense fallback={null}><Privacy /></Suspense>;
   if (pathname === "/terms") return <Suspense fallback={null}><Terms /></Suspense>;
+  /* One sign-out for both apps (Abder's Phase 1): MadeEA Academy sends
+     people here when they sign out there. Public, so it works signed in or not. */
+  if (pathname === "/signout") return <SignOutRelay />;
 
   if (loading) {
     return <div className="flex h-screen items-center justify-center text-faint">Loading…</div>;

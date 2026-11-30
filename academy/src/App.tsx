@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 import { useAuth } from "@/lib/auth";
 import { Loading, Shell } from "@/components/Shell";
 import Sso from "@/pages/Sso";
-import { Forgot, LAND_FLAG, Login, SetPassword, Verify } from "@/pages/Public";
+import { AcceptInvite, Forgot, LAND_FLAG, Login, SetPassword, SignOutPage, Verify } from "@/pages/Public";
 import Home from "@/pages/Home";
 import PathPage from "@/pages/PathPage";
 import Player from "@/pages/Player";
@@ -37,7 +37,7 @@ function useLanding() {
 }
 
 export default function App() {
-  const { session, me, loading, signOut } = useAuth();
+  const { session, me, loading, signOut, notice } = useAuth();
   const { pathname } = useLocation();
   useLanding();
 
@@ -48,10 +48,14 @@ export default function App() {
   }
   if (pathname === "/forgot") return <Forgot />;
   if (pathname === "/reset") return <SetPassword mode="reset" />;
-  if (pathname === "/invite" || pathname.startsWith("/invite/")) return <SetPassword mode="invite" />;
+  if (pathname === "/invite" || pathname.startsWith("/invite/")) {
+    return <Routes><Route path="/invite" element={<AcceptInvite />} /><Route path="/invite/:token" element={<AcceptInvite />} /></Routes>;
+  }
+  // One sign-out for both apps: Executive OS sends people through here.
+  if (pathname === "/signout") return <SignOutPage />;
 
   if (loading) return <Loading />;
-  if (!session) return <Login />;
+  if (!session) return <Login notice={notice ?? undefined} />;
   if (session && me && !me.role) {
     // Signed in, but not a member of a MadeEA workspace (e.g. a client portal account).
     return (

@@ -271,7 +271,7 @@ function AccountMenu({ member, roleLabel, onSettings }: { member: boolean; roleL
             </div>
           </div>
           <div className="border-t border-border pt-1">
-            <button role="menuitem" className={cn(item, "text-muted")} onClick={() => { setOpen(false); void signOut(); }}>
+            <button role="menuitem" className={cn(item, "text-muted")} onClick={() => { setOpen(false); void signOut({ relay: false }); }}>
               <LogOut size={16} /> Sign out
             </button>
           </div>

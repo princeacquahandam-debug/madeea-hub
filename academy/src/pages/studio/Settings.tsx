@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Check, Eraser, KeyRound, PenLine, Save, ShieldCheck, Upload, Users } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Check, Eraser, KeyRound, PenLine, RefreshCw, Save, ShieldCheck, Upload, Users } from "lucide-react";
 import { HUB_URL } from "@/lib/supabase";
-import { useSettings } from "@/lib/api";
+import { ago, useSettings } from "@/lib/api";
 import { errText, mediaUrl, supabase, uploadMedia } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { Loading, PageTitle } from "@/components/Shell";
@@ -95,54 +95,172 @@ export default function Settings() {
 }
 
 /**
- * Abder's Phase 1 "Studio Settings: the connection and who gets which role".
- * The Academy already shares Executive OS's sign-in (his option B: both apps on
- * the same identity service, Supabase), so this section shows how it works
- * today rather than fields to configure.
+ * Abder's Phase 1 "Studio Settings: the connection and who gets which role"
+ * (roadmap; closed out 30 Nov 2026). A live connection check with recent
+ * sign-ins, the role mapping (Executive OS Admins and Partners become academy
+ * admins), and the sign-in rules as real settings, enforced by
+ * acad_session_check (0112).
  */
+const METHOD_LABEL: Record<string, string> = {
+  made_ea: "Made/EA", password: "Password", invite: "Invitation", reset: "Password reset",
+};
+const SESSION_CHOICES: { hours: number; label: string }[] = [
+  { hours: 8, label: "8 hours (a workday)" },
+  { hours: 24, label: "24 hours" },
+  { hours: 168, label: "7 days" },
+  { hours: 720, label: "30 days" },
+];
+
+interface SignIn { name: string; email: string; method: string; at: string; job_title: string | null; department: string | null; hub_role: string | null }
+
 function SingleSignOn() {
-  const tick = (t: string) => <li className="flex items-start gap-2"><Check size={15} className="mt-0.5 shrink-0 text-good" />{t}</li>;
+  const { me } = useAuth();
+  const s = useSettings();
+  const qc = useQueryClient();
+  const [conn, setConn] = useState<{ state: "checking" | "ok" | "bad"; ms?: number; at?: string; msg?: string }>({ state: "checking" });
+  const [pwRule, setPwRule] = useState<"everyone" | "admins">("everyone");
+  const [hours, setHours] = useState(720);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const log = useQuery({
+    queryKey: ["sign-in-log"],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("acad_sign_in_log", { p_limit: 12 });
+      if (error) throw error;
+      return (data ?? []) as SignIn[];
+    },
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (s.data) { setPwRule(s.data.password_signin ?? "everyone"); setHours(s.data.session_hours ?? 720); }
+  }, [s.data]);
+
+  const checkConnection = async () => {
+    setConn({ state: "checking" });
+    const t0 = performance.now();
+    const { data, error } = await supabase.functions.invoke("academy-sso", { body: { check: true } });
+    const ms = Math.round(performance.now() - t0);
+    const r = data as { ok?: boolean; checked_at?: string; error?: string } | null;
+    if (error || !r?.ok) {
+      let m = r?.error ?? "Executive OS didn't answer.";
+      try { const ctx = (error as { context?: Response } | null)?.context; if (ctx) m = ((await ctx.json()) as { error?: string }).error ?? m; } catch { /* keep m */ }
+      setConn({ state: "bad", ms, msg: m });
+    } else {
+      setConn({ state: "ok", ms, at: r.checked_at });
+    }
+    void log.refetch();
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void checkConnection(); }, []);
+
+  const saveRules = async () => {
+    setBusy(true); setMsg(null);
+    const { error } = await supabase.from("acad_settings").upsert({
+      workspace_id: me?.workspace_id ?? "", password_signin: pwRule, session_hours: hours, updated_at: new Date().toISOString(),
+    });
+    setBusy(false);
+    if (error) {
+      setMsg({ ok: false, text: /column|schema cache/i.test(error.message) ? "Run database update 0112 first." : errText(error) });
+      return;
+    }
+    setMsg({ ok: true, text: "Saved. It applies to everyone within 5 minutes, or the next time they open the academy." });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+  };
+
+  const tick = (t: ReactNode) => <li className="flex items-start gap-2"><Check size={15} className="mt-0.5 shrink-0 text-good" /><span>{t}</span></li>;
+  const changed = s.data && (pwRule !== (s.data.password_signin ?? "everyone") || hours !== (s.data.session_hours ?? 720));
+
   return (
     <div className="mb-5 grid gap-4 lg:grid-cols-2">
       <section className="card p-5 lg:col-span-2">
-        <div className="mb-3 flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <KeyRound size={16} className="text-accent-soft" /><h2 className="font-bold">Single sign-on</h2>
-          <span className="chip-good ml-auto"><Check size={11} />Connected</span>
+          <span className="ml-auto">
+            {conn.state === "checking" && <span className="chip"><RefreshCw size={11} className="animate-spin" />Checking…</span>}
+            {conn.state === "ok" && <span className="chip-good"><Check size={11} />Connected</span>}
+            {conn.state === "bad" && <span className="chip-warn"><AlertTriangle size={11} />Not connected</span>}
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-accent-strong text-sm font-extrabold text-on-accent">M</span>
           <div className="min-w-0 flex-1">
             <p className="font-semibold">Made/EA Executive OS</p>
-            <p className="text-xs text-muted">Same accounts as Executive OS · "Continue with Made/EA" and Learn → MadeEA Academy sign people in with no second password</p>
+            <p className="text-xs text-muted">
+              {conn.state === "ok" && <>Live check passed in <span className="num">{conn.ms} ms</span>{conn.at ? <> · {new Date(conn.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</> : null} · Executive OS accepted your sign-in and your membership was read</>}
+              {conn.state === "checking" && "Checking the connection to Executive OS…"}
+              {conn.state === "bad" && <span className="text-warn">{conn.msg}</span>}
+            </p>
           </div>
+          <button className="btn" onClick={() => void checkConnection()} disabled={conn.state === "checking"}><RefreshCw size={14} />Check again</button>
           <a href={`${HUB_URL}/academy-sso`} className="btn">Test sign-in</a>
         </div>
+
+        <h3 className="mb-2 mt-5 text-sm font-bold">Recent sign-ins</h3>
+        {log.isLoading ? <p className="text-sm text-faint">Loading…</p>
+          : log.isError ? <p className="text-sm text-faint">Recent sign-ins appear once database update 0112 has run.</p>
+          : (log.data ?? []).length === 0 ? <p className="text-sm text-faint">No sign-ins recorded yet. They appear here from the next sign-in.</p>
+          : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[34rem] text-sm">
+                <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Person</th><th className="pb-2 font-semibold">Signed in with</th><th className="pb-2 font-semibold">When</th></tr></thead>
+                <tbody>
+                  {(log.data ?? []).map((r, i) => (
+                    <tr key={i} className="border-t border-border">
+                      <td className="py-2 pr-3"><p className="font-medium">{r.name}</p><p className="text-xs text-faint">{[r.job_title, r.department].filter(Boolean).join(" · ") || r.email}</p></td>
+                      <td className="py-2 pr-3">{r.method === "made_ea" ? <span className="chip-good">Made/EA</span> : <span className="chip">{METHOD_LABEL[r.method] ?? r.method}</span>}</td>
+                      <td className="py-2 text-muted" title={new Date(r.at).toLocaleString()}>{ago(r.at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
       </section>
+
       <section className="card p-5">
         <div className="mb-3 flex items-center gap-2"><Users size={16} className="text-accent-soft" /><h2 className="font-bold">Accounts and roles</h2></div>
         <ul className="mb-4 space-y-1.5 text-sm">
-          {tick("Everyone with an Executive OS team account can open the academy; no separate invitation")}
-          {tick("Name and email come from Executive OS")}
-          {tick("Removed from Executive OS means no access to the academy")}
+          {tick("Everyone with an Executive OS team account can open the academy")}
+          {tick("Name, role, job title and department are copied from Executive OS at each sign-in")}
+          {tick("Removed from Executive OS means no access to the academy, within 5 minutes")}
           {tick("Client portal accounts can't sign in")}
         </ul>
         <table className="w-full text-sm">
-          <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Executive OS role</th><th className="pb-2 font-semibold">Academy role</th></tr></thead>
+          <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Executive OS</th><th className="pb-2 font-semibold">Academy role</th></tr></thead>
           <tbody>
             <tr className="border-t border-border"><td className="py-2">Owner, Admin</td><td><span className="chip-accent">Admin</span></td></tr>
+            <tr className="border-t border-border"><td className="py-2">Partner</td><td><span className="chip-accent">Admin</span></td></tr>
             <tr className="border-t border-border"><td className="py-2">Manager, Team member</td><td><span className="chip">Learner</span></td></tr>
           </tbody>
         </table>
-        <p className="mt-3 text-xs text-faint">To make someone a trainer or admin in the academy only, change their role in Learners. Their Executive OS role stays the same.</p>
+        <p className="mt-3 text-xs text-faint">Mark someone as a Partner in Executive OS (Admin, Team). To make someone a trainer or admin in the academy only, change their role in Learners; their Executive OS role stays the same.</p>
       </section>
+
       <section className="card p-5">
         <div className="mb-3 flex items-center gap-2"><ShieldCheck size={16} className="text-accent-soft" /><h2 className="font-bold">Sign-in rules</h2></div>
-        <ul className="space-y-1.5 text-sm">
-          {tick("Made/EA sign-in for everyone, plus email and password (the Executive OS password)")}
-          {tick("Passwords are set and changed in Executive OS; the academy stores none of its own")}
-          {tick("Forgot password sends a one-time link that expires; repeated failed sign-ins are slowed down")}
+        <fieldset className="space-y-2">
+          <legend className="label">Who can still sign in with a password</legend>
+          <label className="flex items-start gap-2 text-sm"><input type="radio" name="pw" className="mt-1" checked={pwRule === "everyone"} onChange={() => setPwRule("everyone")} />
+            <span><b>Everyone</b><span className="block text-xs text-muted">Made/EA for everyone, plus their Executive OS email and password</span></span></label>
+          <label className="flex items-start gap-2 text-sm"><input type="radio" name="pw" className="mt-1" checked={pwRule === "admins"} onChange={() => setPwRule("admins")} />
+            <span><b>Academy admins only</b><span className="block text-xs text-muted">Learners use Continue with Made/EA. Admins keep a password as a backup if Executive OS is unavailable</span></span></label>
+        </fieldset>
+        <div className="mt-4">
+          <label className="label" htmlFor="sess">How long people stay signed in</label>
+          <select id="sess" className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+            {SESSION_CHOICES.map((c) => <option key={c.hours} value={c.hours}>{c.label}</option>)}
+          </select>
+          <p className="mt-1 text-xs text-faint">After this, people sign in again. Made/EA sign-in is one click from Executive OS.</p>
+        </div>
+        {msg && <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
+        <button className="btn-primary mt-3" onClick={() => void saveRules()} disabled={busy || !changed}><Save size={15} />{busy ? "Saving…" : "Save sign-in rules"}</button>
+        <ul className="mt-4 space-y-1.5 border-t border-border pt-3 text-sm">
+          {tick("One sign-out: signing out here signs out of Executive OS too, and the other way round")}
+          {tick("Forgot password emails only accounts that have set a password. The link works once, expires in 2 hours, and a new request cancels the old one")}
+          {tick("Invitations: a one-time link valid for 14 days, emailed or copied from Learners")}
         </ul>
-        <p className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-xs text-muted">Signing out of the academy doesn't sign people out of Executive OS yet. A single sign-out for both is on the roadmap.</p>
       </section>
     </div>
   );

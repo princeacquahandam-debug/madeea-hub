@@ -98,7 +98,7 @@ function StudioNav({ onPick }: { onPick: () => void }) {
 
 /** Account menu: who is signed in, how, and the way back to Executive OS (Abder's Phase 1 design). */
 function AccountMenu() {
-  const { me, signOut } = useAuth();
+  const { me, signOut, method } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -122,13 +122,15 @@ function AccountMenu() {
           <div className="px-2 py-1.5">
             <p className="truncate font-semibold">{me?.name ?? "Signed in"}</p>
             <p className="truncate text-xs text-muted">{me?.email}</p>
-            <span className="chip-good mt-2">Signed in with MADE/EA</span>
+            {method === "password" || method === "reset"
+              ? <span className="chip mt-2">Signed in with email and password</span>
+              : <span className="chip-good mt-2">Signed in with MADE/EA</span>}
           </div>
           <div className="my-1 border-t border-border" />
           <a href={HUB_URL} className={item} role="menuitem"><ExternalLink size={14} />Back to Executive OS</a>
           <Link to="/profile" onClick={() => setOpen(false)} className={item} role="menuitem"><User size={14} />Profile &amp; settings</Link>
           <Link to="/certificates" onClick={() => setOpen(false)} className={item} role="menuitem"><Award size={14} />My certificates</Link>
-          <button onClick={signOut} className={item} role="menuitem"><LogOut size={14} />Sign out of the Academy</button>
+          <button onClick={signOut} className={item} role="menuitem" title="Signs you out of the academy and Executive OS"><LogOut size={14} /><span>Sign out<span className="block text-xs text-faint">Of the academy and Executive OS</span></span></button>
         </div>
       )}
     </div>

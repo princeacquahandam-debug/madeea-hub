@@ -1340,6 +1340,10 @@ export interface Member {
   role: MemberRole;
   /** 0098. Undefined until it runs. */
   job_function?: JobFunction;
+  /** 0112: shown in the Academy, copied there at each sign-in. */
+  job_title?: string | null;
+  /** 0112: Partners are MadeEA Academy admins. */
+  is_partner?: boolean;
   name: string;
   initials: string;
   joined_at: string;
@@ -1436,11 +1440,12 @@ export function useWorkspaceMembers() {
          for "me" (EOD, the dashboard) would decide you are signed out. Retry. */
       if (!myId) throw new Error("Session not ready.");
       const read = (cols: string) => supabase!.from("memberships").select(cols).order("created_at", { ascending: true });
-      let res = await read("user_id, role, job_function, created_at");
-      // 0098 not run yet: the column is missing, so read without it.
+      let res = await read("user_id, role, job_function, job_title, is_partner, created_at");
+      // 0112 / 0098 not run yet: a column is missing, so read without it.
+      if (res.error) res = await read("user_id, role, job_function, created_at");
       if (res.error) res = await read("user_id, role, created_at");
       if (res.error) throw res.error;
-      const mem = (res.data ?? []) as unknown as { user_id: string; role: string; job_function?: JobFunction; created_at: string }[];
+      const mem = (res.data ?? []) as unknown as { user_id: string; role: string; job_function?: JobFunction; job_title?: string | null; is_partner?: boolean; created_at: string }[];
       const ids = (mem ?? []).map((m) => m.user_id);
       const [profsRes, tasksRes, clientsRes] = await Promise.all([
         supabase.from("profiles").select("id, full_name, initials").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]),
@@ -1456,6 +1461,8 @@ export function useWorkspaceMembers() {
         user_id: m.user_id,
         role: m.role as MemberRole,
         job_function: m.job_function,
+        job_title: m.job_title,
+        is_partner: m.is_partner,
         name: pm[m.user_id]?.full_name ?? "Team member",
         initials: pm[m.user_id]?.initials ?? "EA",
         joined_at: m.created_at,
@@ -1499,7 +1506,17 @@ export function useMemberMutations() {
     },
     onSuccess: invalidate,
   });
-  return { setRole, remove, setFunction };
+  /* Job title and Partner (0112). Admin-only like the rest of the row. */
+  const setDetails = useMutation({
+    mutationFn: async ({ user_id, patch }: { user_id: string; patch: { job_title?: string | null; is_partner?: boolean } }) => {
+      if (!supabase) { demoPatch("members", user_id, patch); return; }
+      const { data, error } = await supabase.from("memberships").update(patch).eq("user_id", user_id).select("user_id");
+      if (error) throw new Error(/column/i.test(error.message) ? "Run database update 0112 first." : error.message);
+      if (!data || data.length === 0) throw new Error("Change not saved. Admin rights required.");
+    },
+    onSuccess: invalidate,
+  });
+  return { setRole, remove, setFunction, setDetails };
 }
 
 /** The signed-in person's job function (0098); undefined until known. */

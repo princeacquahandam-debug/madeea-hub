@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { CheckCircle2, ChevronDown, ChevronUp, LogIn, Search, XCircle } from "lucide-react";
 import { supabase, HUB_URL } from "@/lib/supabase";
+import { HINT_KEY, safeNext } from "@/lib/auth";
 import { Wordmark } from "@/components/Shell";
 
 /**
@@ -99,7 +100,8 @@ export function Forgot() {
     e.preventDefault();
     setBusy(true);
     // SI-2.2: the same confirmation whatever happens, so the page can't be used to find accounts.
-    await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: `${window.location.origin}/reset` }).catch(() => undefined);
+    // academy-reset sends the link only to accounts that have set a password (SI-2.3).
+    await supabase.functions.invoke("academy-reset", { body: { email: email.trim().toLowerCase() } }).catch(() => undefined);
     setBusy(false);
     setSent(true);
   };
@@ -111,7 +113,8 @@ export function Forgot() {
       {sent ? (
         <div role="status" className="rounded-lg bg-good/10 px-3 py-3 text-sm">
           <p className="font-semibold text-good">Check your email</p>
-          <p className="mt-1 text-muted">If that email has an account, a link to choose a new password is on its way. It works once and expires soon, so use it today.</p>
+          <p className="mt-1 text-muted">If that email has an academy account with a password, a link to choose a new one is on its way. It works once and expires in 2 hours. Asking again cancels any earlier link.</p>
+          <p className="mt-2 text-muted">Never set a password? Ask your academy admin for a new invitation.</p>
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-3">
@@ -305,4 +308,137 @@ export function Verify() {
       <Link to="/" className="mt-5 block text-sm font-medium text-accent-soft hover:underline">Go to the academy</Link>
     </AuthLayout>
   );
+}
+
+// ── Accept invitation (/invite/:token) ───────────────────────────────────────
+/**
+ * PRD 1, screen 3. The link is the academy's own (academy-invite, 0112): it
+ * works once and lasts 14 days. Name, password and confirm; on success the
+ * person is signed in and lands on their home page for their role (SI-3.5).
+ */
+export function AcceptInvite() {
+  const { token = "" } = useParams();
+  const nav = useNavigate();
+  const [state, setState] = useState<"checking" | "ready" | "expired" | "used" | "invalid" | "done">("checking");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const ran = useRef(false);
+
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    if (!token) { setState("invalid"); return; }
+    supabase.functions.invoke("academy-invite", { body: { action: "check", token } }).then(({ data, error }) => {
+      const r = data as { ok?: boolean; reason?: string; email?: string; full_name?: string } | null;
+      if (error || !r) { setState("invalid"); return; }
+      if (!r.ok) { setState(r.reason === "expired" ? "expired" : r.reason === "used" ? "used" : "invalid"); return; }
+      setEmail(r.email ?? "");
+      setName(r.full_name ?? "");
+      setState("ready");
+    });
+  }, [token]);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    if (!name.trim()) { setErr("Add your full name. It goes on your certificates."); return; }
+    if (pw.length < 8) { setErr("Use at least 8 characters."); return; }
+    if (pw !== pw2) { setErr("The two passwords don't match."); return; }
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke("academy-invite", { body: { action: "accept", token, full_name: name, password: pw } });
+    let r = data as { ok?: boolean; reason?: string; error?: string; token_hash?: string | null } | null;
+    if (error) {
+      try { const ctx = (error as { context?: Response }).context; if (ctx) r = (await ctx.json()) as typeof r; } catch { /* keep r */ }
+    }
+    if (!r?.ok) {
+      setBusy(false);
+      if (r?.reason === "expired" || r?.reason === "used" || r?.reason === "invalid") { setState(r.reason); return; }
+      setErr(r?.error ?? "Couldn't set up your account. Try again.");
+      return;
+    }
+    if (r.token_hash) {
+      try { sessionStorage.setItem(HINT_KEY, "invite"); } catch { /* private mode */ }
+      const { error: sErr } = await supabase.auth.verifyOtp({ token_hash: r.token_hash, type: "email" });
+      if (!sErr) {
+        markLanding();
+        nav("/", { replace: true });
+        window.location.reload();
+        return;
+      }
+    }
+    setBusy(false);
+    setState("done");
+  };
+
+  const bad = (title: string) => (
+    <div role="alert" className="rounded-lg bg-warn/15 px-3 py-3 text-sm">
+      <p className="font-semibold text-warn">{title}</p>
+      <p className="mt-1 text-muted">Please contact your academy admin for a new invitation.</p>
+    </div>
+  );
+
+  return (
+    <AuthLayout headline={<>Welcome to<br />MadeEA Academy.</>} sub="Set up your account to start your learning paths. It takes less than a minute.">
+      <p className="eyebrow">Accept invitation</p>
+      <h2 className="mb-5 mt-1 text-2xl font-extrabold">Create your account</h2>
+      {state === "checking" && <p className="text-sm text-muted">Checking your invitation…</p>}
+      {state === "expired" && bad("This invitation has expired")}
+      {state === "used" && bad("This invitation has already been used")}
+      {state === "invalid" && bad("This invitation link isn't valid")}
+      {state === "done" && (
+        <div role="status" className="rounded-lg bg-good/10 px-3 py-3 text-sm">
+          <p className="font-semibold text-good">Your account is ready</p>
+          <p className="mt-1 text-muted">Sign in with {email} and the password you just chose.</p>
+          <Link to="/" className="btn-primary mt-3 w-full">Go to sign in</Link>
+        </div>
+      )}
+      {state === "ready" && (
+        <form onSubmit={submit} className="space-y-3">
+          <div>
+            <label className="label" htmlFor="aemail">Email</label>
+            <input id="aemail" className="input opacity-80" value={email} readOnly />
+          </div>
+          <div>
+            <label className="label" htmlFor="aname">Full name (shown on certificates)</label>
+            <input id="aname" className="input" autoComplete="name" required value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="apw">Password · at least 8 characters</label>
+            <input id="apw" className="input" type="password" autoComplete="new-password" required value={pw} onChange={(e) => setPw(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="apw2">Confirm password</label>
+            <input id="apw2" className="input" type="password" autoComplete="new-password" required value={pw2} onChange={(e) => setPw2(e.target.value)} />
+          </div>
+          {err && <p role="alert" className="text-sm text-accent-soft">{err}</p>}
+          <button className="btn-primary w-full" disabled={busy}>{busy ? "Setting up…" : "Join the academy"}</button>
+          <p className="text-xs text-faint">This link works once and expires 14 days after it was sent.</p>
+        </form>
+      )}
+    </AuthLayout>
+  );
+}
+
+// ── Sign out (/signout?next=…) ────────────────────────────────────────────────
+/**
+ * One sign-out for both apps (Abder's Phase 1). Executive OS sends people
+ * here when they sign out there: the academy ends its own session in this
+ * browser, then hands back to the address Executive OS gave (only its own
+ * addresses are accepted).
+ */
+export function SignOutPage() {
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    const next = safeNext(new URLSearchParams(window.location.search).get("next"));
+    supabase.auth.signOut({ scope: "local" }).catch(() => undefined).finally(() => {
+      window.location.replace(next ?? "/");
+    });
+  }, []);
+  return <div className="grid min-h-screen place-items-center px-4 text-sm text-muted">Signing you out…</div>;
 }

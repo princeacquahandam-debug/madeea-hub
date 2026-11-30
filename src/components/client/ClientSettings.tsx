@@ -170,7 +170,7 @@ export function ClientSettings({ email, name, addedByOwner = false }: { email?: 
           exactly as they are.
         </p>
         <button
-          onClick={() => void signOut()}
+          onClick={() => void signOut({ relay: false })}
           className="btn-ghost border border-border"
         >
           <LogOut size={15} /> Sign out
