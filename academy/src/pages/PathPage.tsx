@@ -38,7 +38,7 @@ export default function PathPage() {
     setBusy(false);
     if (error) { setErr(errText(error)); return; }
     await qc.invalidateQueries({ queryKey: ["my-certs"] });
-    nav(`/certificate/${data}`);
+    nav(`/certificate/${data}?new=1`);
   };
 
   return (

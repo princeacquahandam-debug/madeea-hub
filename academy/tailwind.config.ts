@@ -1,6 +1,6 @@
 import type { Config } from "tailwindcss";
 
-// Same tokens as the Hub, so the two feel like one product.
+// Abder's Academy design tokens (see src/index.css).
 export default {
   darkMode: ["selector", '[data-theme="dark"]'],
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -17,11 +17,14 @@ export default {
         accent: "rgb(var(--c-accent) / <alpha-value>)",
         "accent-soft": "rgb(var(--c-accent-soft) / <alpha-value>)",
         "accent-strong": "rgb(var(--c-accent-strong) / <alpha-value>)",
+        "accent-bg": "rgb(var(--c-accent-bg) / <alpha-value>)",
+        "on-accent": "rgb(var(--c-on-accent) / <alpha-value>)",
         good: "rgb(var(--c-good) / <alpha-value>)",
         warn: "rgb(var(--c-warn) / <alpha-value>)",
       },
-      fontFamily: { sans: ['"Plus Jakarta Sans"', "system-ui", "sans-serif"] },
-      borderRadius: { xl: "0.875rem", "2xl": "1rem" },
+      fontFamily: { sans: ['"Figtree"', "system-ui", "sans-serif"], mono: ['"JetBrains Mono"', "ui-monospace", "monospace"] },
+      // Abder's spec: 12 px cards, 8 px controls.
+      borderRadius: { xl: "0.75rem", "2xl": "1rem" },
     },
   },
   plugins: [],

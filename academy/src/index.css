@@ -2,39 +2,46 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Same flat tokens as the Hub (12 Oct 2026 design), so the Academy reads as
-   part of the same product while living on its own address. */
+/* Abder's design tokens (Madeae Academy screen designs, Nov 2026): one
+   palette, two themes. Accent #D4502A / #EE7448, background #F5F5F4 / #141211,
+   surface #FFFFFF / #1E1B19, text #1C1917 / #EFEBE7, muted #6B6560 / #A69F99,
+   line #E7E4E1 / #36302B, accent soft #FBEDE6 / #3A2219, success #1F7A4D / #5CC48F.
+   Light is the default; dark follows the device or the choice in Profile. */
 :root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --c-bg: 17 17 19;
-  --c-surface: 28 28 31;
-  --c-surface-2: 39 39 43;
-  --c-muted: 161 161 168;
-  --c-faint: 139 139 147;
-  --c-text: 237 237 239;
-  --c-accent: 232 105 60;
-  --c-accent-soft: 240 138 98;
-  --c-accent-strong: 216 92 48;
-  --c-good: 76 201 141;
-  --c-warn: 232 194 90;
-  --c-border: #2a2a2f;
-}
-
 [data-theme="light"] {
   color-scheme: light;
-  --c-bg: 246 246 247;
+  --c-bg: 245 245 244;
   --c-surface: 255 255 255;
-  --c-surface-2: 241 241 243;
-  --c-muted: 110 110 115;
-  --c-faint: 116 116 122;
-  --c-text: 28 28 30;
-  --c-accent: 210 86 43;
-  --c-accent-soft: 184 71 31;
-  --c-accent-strong: 197 77 36;
-  --c-good: 22 128 75;
+  --c-surface-2: 240 238 236;
+  --c-muted: 107 101 96;
+  --c-faint: 120 113 108;
+  --c-text: 28 25 23;
+  --c-accent: 212 80 42;
+  --c-accent-soft: 184 64 30;
+  --c-accent-strong: 212 80 42;
+  --c-accent-bg: 251 237 230;
+  --c-on-accent: 255 255 255;
+  --c-good: 31 122 77;
   --c-warn: 146 104 8;
-  --c-border: #e8e8eb;
+  --c-border: #e7e4e1;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: 20 18 17;
+  --c-surface: 30 27 25;
+  --c-surface-2: 41 37 34;
+  --c-muted: 166 159 153;
+  --c-faint: 150 143 137;
+  --c-text: 239 235 231;
+  --c-accent: 238 116 72;
+  --c-accent-soft: 240 138 98;
+  --c-accent-strong: 238 116 72;
+  --c-accent-bg: 58 34 25;
+  --c-on-accent: 20 18 17;
+  --c-good: 92 196 143;
+  --c-warn: 232 194 90;
+  --c-border: #36302b;
 }
 
 html, body, #root { min-height: 100%; }
@@ -42,12 +49,14 @@ body { @apply bg-bg font-sans text-text antialiased; }
 
 @layer components {
   .card { @apply rounded-xl border border-border bg-surface; }
+  .eyebrow { @apply text-[11px] font-bold uppercase tracking-[0.14em] text-faint; }
+  .num { @apply font-mono tabular-nums; }
   .btn {
     @apply inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 text-sm font-medium
       transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent-strong px-3.5 text-sm font-semibold text-white
+    @apply inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent-strong px-3.5 text-sm font-semibold text-on-accent
       transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-ghost {
@@ -74,6 +83,11 @@ body { @apply bg-bg font-sans text-text antialiased; }
   .prose-lesson ol { @apply my-3 list-decimal space-y-1 pl-6; }
   .prose-lesson a { @apply text-accent-soft underline; }
   .prose-lesson code { @apply rounded bg-surface-2 px-1 text-[0.9em]; }
+}
+
+/* The striped orange brand panel on the sign-in screens (Abder's design). */
+.auth-stripes {
+  background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.07) 0 1px, transparent 1px 13px);
 }
 
 @media print {

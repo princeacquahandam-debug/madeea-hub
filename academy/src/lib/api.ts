@@ -195,6 +195,58 @@ export const useAssignedPathIds = (enabled: boolean) =>
     },
   });
 
+
+/** My knowledge-check attempts, newest first (Recent scores, module unlocking). */
+export interface QuizAttempt { module_id: string; score: number; total: number; passed: boolean; created_at: string }
+export const useMyQuizAttempts = () =>
+  useQuery({
+    queryKey: ["my-attempts"],
+    queryFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
+      return (await must(supabase.from("acad_quiz_attempts").select("module_id, score, total, passed, created_at")
+        .eq("user_id", u.user?.id ?? "").order("created_at", { ascending: false }).limit(200))) as QuizAttempt[];
+    },
+  });
+
+/** Modules whose knowledge check I have passed. */
+export const passedModules = (attempts: QuizAttempt[] | undefined) => new Set((attempts ?? []).filter((a) => a.passed).map((a) => a.module_id));
+
+/** My finished lessons with when, newest first (Recent activity, streak). */
+export const useMyProgressRows = () =>
+  useQuery({
+    queryKey: ["my-progress-rows"],
+    queryFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
+      return (await must(supabase.from("acad_progress").select("lesson_id, completed_at")
+        .eq("user_id", u.user?.id ?? "").order("completed_at", { ascending: false }).limit(200))) as { lesson_id: string; completed_at: string }[];
+    },
+  });
+
+/** Titles of the modules and lessons I can see, for activity and scores. */
+export const useTitleIndex = () =>
+  useQuery({
+    queryKey: ["title-index"],
+    queryFn: async () => {
+      const [mods, lessons] = await Promise.all([
+        must(supabase.from("acad_modules").select("id, title, course_id, position")),
+        must(supabase.from("acad_lessons").select("id, title, module_id")),
+      ]);
+      return {
+        modules: new Map((mods as { id: string; title: string; course_id: string; position: number }[]).map((m) => [m.id, m])),
+        lessons: new Map((lessons as { id: string; title: string; module_id: string }[]).map((l) => [l.id, l])),
+      };
+    },
+  });
+
+/** "3 min ago", "2 days ago". */
+export function ago(iso: string) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  const m = Math.round(s / 60); if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60); if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.round(h / 24); return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
 export function pct(done: number, total: number) {
   return total ? Math.round((done * 100) / total) : 0;
 }

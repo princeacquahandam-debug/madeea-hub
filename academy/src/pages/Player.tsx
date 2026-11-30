@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, Layers, ListChecks, Menu, RotateCcw, Star, X } from "lucide-react";
-import { moduleLabel, useCourseTree, useMyProgress, type CourseTree, type Flashcard, type Question } from "@/lib/api";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, Layers, ListChecks, Lock, Menu, RotateCcw, Star, X } from "lucide-react";
+import { moduleLabel, passedModules, useCourseTree, useMyProgress, useMyQuizAttempts, type CourseTree, type Flashcard, type Question } from "@/lib/api";
 import { errText, supabase } from "@/lib/supabase";
 import { Blocks } from "@/components/Blocks";
 import { Loading } from "@/components/Shell";
@@ -34,22 +34,47 @@ export default function Player({ preview = false }: { preview?: boolean }) {
   const qc = useQueryClient();
   const tree = useCourseTree(courseId);
   const prog = useMyProgress();
+  const attempts = useMyQuizAttempts();
   const [outline, setOutline] = useState(false);
   const [finished, setFinished] = useState(false);
 
   const steps = useMemo(() => (tree.data ? stepsOf(tree.data) : []), [tree.data]);
+
+  /**
+   * Abder's player: modules unlock in order. A module opens once the one before
+   * it is finished: every lesson read and, when it has one, its knowledge check
+   * passed. Preview (Studio) is never locked.
+   */
+  const unlockedUpTo = useMemo(() => {
+    if (preview || !tree.data) return Infinity;
+    const passed = passedModules(attempts.data);
+    const mods = tree.data.modules;
+    for (let i = 0; i < mods.length - 1; i++) {
+      const m = mods[i];
+      const read = m.lessons.every((l) => prog.data?.has(l.id));
+      const hasCheck = m.questions.some((q) => q.kind === "choice");
+      if (!read || (hasCheck && !passed.has(m.id))) return i;
+    }
+    return mods.length - 1;
+  }, [tree.data, prog.data, attempts.data, preview]);
+  const lastAllowed = useMemo(() => {
+    let last = -1;
+    steps.forEach((s, i) => { if (s.moduleIdx <= unlockedUpTo) last = i; });
+    return Math.max(last, 0);
+  }, [steps, unlockedUpTo]);
+
   const firstUndone = useMemo(() => {
     if (preview || !prog.data) return 0;
     const i = steps.findIndex((s) => s.kind === "lesson" && !prog.data!.has(s.lessonId));
-    return i < 0 ? 0 : i;
-  }, [steps, prog.data, preview]);
+    return i < 0 ? 0 : Math.min(i, lastAllowed);
+  }, [steps, prog.data, preview, lastAllowed]);
   const stepParam = sp.get("step");
-  const idx = Math.min(stepParam != null ? Number(stepParam) || 0 : firstUndone, Math.max(steps.length - 1, 0));
+  const idx = Math.min(stepParam != null ? Number(stepParam) || 0 : firstUndone, lastAllowed, Math.max(steps.length - 1, 0));
   const step = steps[idx];
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [idx]);
 
-  if (tree.isLoading || prog.isLoading) return <Loading />;
+  if (tree.isLoading || prog.isLoading || attempts.isLoading) return <Loading />;
   if (!tree.data) return <p className="py-16 text-center text-muted">This course isn't available to you.</p>;
   const { course, modules } = tree.data;
   const exitTo = preview ? `/studio/courses/${course.id}` : "/";
@@ -74,6 +99,8 @@ export default function Player({ preview = false }: { preview?: boolean }) {
   const lessonCount = steps.filter((s) => s.kind === "lesson").length;
   const mod = step ? modules[step.moduleIdx] : null;
   const lesson = step?.kind === "lesson" ? mod?.lessons.find((l) => l.id === step.lessonId) : null;
+  // At the end of an unfinished module (its check not yet passed), Next can't go on.
+  const blocked = !preview && !!step && step.kind !== "lesson" && idx === lastAllowed && idx < steps.length - 1;
 
   return (
     <div className="min-h-screen">
@@ -100,10 +127,12 @@ export default function Player({ preview = false }: { preview?: boolean }) {
             {modules.map((m, mi) => (
               <div key={m.id} className="mb-4">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">{moduleLabel(mi, m.title)}</p>
+                {mi > unlockedUpTo && <p className="mb-1 flex items-center gap-1.5 px-2 text-xs text-faint"><Lock size={12} />Opens when the module before is finished</p>}
                 {steps.map((s, si) => s.moduleIdx !== mi ? null : (
-                  <button key={si} onClick={() => { go(si); setOutline(false); setFinished(false); }}
-                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${si === idx ? "bg-accent/15 text-accent-soft" : "hover:bg-surface-2"}`}>
-                    {s.kind === "lesson" ? (prog.data?.has(s.lessonId) && !preview ? <CheckCircle2 size={14} className="shrink-0 text-good" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-border" />)
+                  <button key={si} onClick={() => { go(si); setOutline(false); setFinished(false); }} disabled={si > lastAllowed}
+                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50 ${si === idx ? "bg-accent/15 text-accent-soft" : "hover:bg-surface-2"}`}>
+                    {si > lastAllowed ? <Lock size={14} className="shrink-0 text-faint" />
+                      : s.kind === "lesson" ? (prog.data?.has(s.lessonId) && !preview ? <CheckCircle2 size={14} className="shrink-0 text-good" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-border" />)
                       : s.kind === "cards" ? <Layers size={14} className="shrink-0" /> : <ListChecks size={14} className="shrink-0" />}
                     <span className="truncate">{s.title}</span>
                   </button>
@@ -132,11 +161,16 @@ export default function Player({ preview = false }: { preview?: boolean }) {
             {step.kind === "cards" && <Cards cards={mod.flashcards} />}
             {step.kind === "quiz" && <Quiz key={mod.id} moduleId={mod.id} questions={mod.questions} passPct={mod.pass_pct} preview={preview} />}
 
-            <div className="mt-10 flex items-center justify-between border-t border-border pt-5">
+            {blocked && (
+              <p role="status" className="mt-8 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">
+                <Lock size={14} className="shrink-0" />Pass this knowledge check ({mod.pass_pct}%) to open the next module.
+              </p>
+            )}
+            <div className={`${blocked ? "mt-4" : "mt-10"} flex items-center justify-between border-t border-border pt-5`}>
               <button className="btn" onClick={() => go(idx - 1)} disabled={idx === 0}><ArrowLeft size={15} />Back</button>
-              <span className="text-xs text-faint">{idx + 1} / {steps.length}</span>
-              <button className="btn-primary" onClick={next}>
-                {idx === steps.length - 1 ? <>Finish<Check size={15} /></> : <>Next<ArrowRight size={15} /></>}
+              <span className="num text-xs text-faint">{idx + 1} / {steps.length}</span>
+              <button className="btn-primary" onClick={next} disabled={blocked}>
+                {idx === steps.length - 1 ? <>Finish<Check size={15} /></> : blocked ? <><Lock size={14} />Next module locked</> : <>Next<ArrowRight size={15} /></>}
               </button>
             </div>
           </>
@@ -177,6 +211,7 @@ interface QuizResult {
 }
 
 function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; questions: Question[]; passPct: number; preview: boolean }) {
+  const qc = useQueryClient();
   const [answers, setAnswers] = useState<Record<string, number | string>>({});
   const [result, setResult] = useState<QuizResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -188,7 +223,10 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
     setBusy(true); setErr(null);
     const { data, error } = await supabase.rpc("acad_grade_quiz", { p_module: moduleId, p_answers: answers });
     setBusy(false);
-    if (error) setErr(errText(error)); else setResult(data as QuizResult);
+    if (error) { setErr(errText(error)); return; }
+    setResult(data as QuizResult);
+    // A pass opens the next module straight away.
+    await qc.invalidateQueries({ queryKey: ["my-attempts"] });
   };
 
   return (

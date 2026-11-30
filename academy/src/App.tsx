@@ -1,16 +1,18 @@
-import type { ReactNode } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useEffect, type ReactNode } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
 import { Loading, Shell } from "@/components/Shell";
-import Login from "@/pages/Login";
 import Sso from "@/pages/Sso";
+import { Forgot, LAND_FLAG, Login, SetPassword, Verify } from "@/pages/Public";
 import Home from "@/pages/Home";
 import PathPage from "@/pages/PathPage";
 import Player from "@/pages/Player";
 import Exam from "@/pages/Exam";
+import Profile from "@/pages/Profile";
 import { CertificateList, CertificateView } from "@/pages/Certificates";
 import { CourseList, Reports, Reviews, StudioOverview } from "@/pages/studio/Studio";
 import CourseEditor from "@/pages/studio/CourseEditor";
+import CreateWithAI from "@/pages/studio/CreateWithAI";
 import { PathEditor, PathList } from "@/pages/studio/Paths";
 import Learners from "@/pages/studio/Learners";
 import Settings from "@/pages/studio/Settings";
@@ -21,11 +23,33 @@ function StaffOnly({ children, admin = false }: { children: ReactNode; admin?: b
   return <>{children}</>;
 }
 
+/** SI-1.4: straight after signing in, admins and trainers land in Studio; learners on My Learning. */
+function useLanding() {
+  const { me, isStaff } = useAuth();
+  const nav = useNavigate();
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (!me?.role) return;
+    let flag = false;
+    try { flag = sessionStorage.getItem(LAND_FLAG) === "1"; sessionStorage.removeItem(LAND_FLAG); } catch { /* private mode */ }
+    if (flag && isStaff && pathname === "/") nav("/studio", { replace: true });
+  }, [me?.role, isStaff, pathname, nav]);
+}
+
 export default function App() {
   const { session, me, loading, signOut } = useAuth();
   const { pathname } = useLocation();
+  useLanding();
 
+  // Public screens (Abder's PRD 1): open to anyone, signed in or not.
   if (pathname === "/sso") return <Sso />;
+  if (pathname === "/verify" || pathname.startsWith("/verify/")) {
+    return <Routes><Route path="/verify" element={<Verify />} /><Route path="/verify/:code" element={<Verify />} /></Routes>;
+  }
+  if (pathname === "/forgot") return <Forgot />;
+  if (pathname === "/reset") return <SetPassword mode="reset" />;
+  if (pathname === "/invite" || pathname.startsWith("/invite/")) return <SetPassword mode="invite" />;
+
   if (loading) return <Loading />;
   if (!session) return <Login />;
   if (session && me && !me.role) {
@@ -55,7 +79,9 @@ export default function App() {
             <Route path="/paths/:id" element={<PathPage />} />
             <Route path="/certificates" element={<CertificateList />} />
             <Route path="/certificate/:code" element={<CertificateView />} />
+            <Route path="/profile" element={<Profile />} />
             <Route path="/studio" element={<StaffOnly><StudioOverview /></StaffOnly>} />
+            <Route path="/studio/create" element={<StaffOnly><CreateWithAI /></StaffOnly>} />
             <Route path="/studio/courses" element={<StaffOnly><CourseList /></StaffOnly>} />
             <Route path="/studio/courses/:id" element={<StaffOnly><CourseEditor /></StaffOnly>} />
             <Route path="/studio/paths" element={<StaffOnly><PathList /></StaffOnly>} />

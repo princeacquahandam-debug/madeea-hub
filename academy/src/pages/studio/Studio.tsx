@@ -63,7 +63,7 @@ export function StudioOverview() {
     <>
       <PageTitle title="Studio" sub="Build courses, group them into learning paths, and see how the team is getting on."
         actions={<>
-          <button className="btn" disabled title="Arrives once Abder's AI course flow and prompts are in"><Sparkles size={15} />Create with AI · soon</button>
+          <Link to="/studio/create" className="btn"><Sparkles size={15} />Create with AI</Link>
           <button className="btn-primary" onClick={create}><Plus size={15} />New course</button>
         </>} />
       {err && <p className="mb-4 text-sm text-accent-soft">{err}</p>}
@@ -135,7 +135,7 @@ export function CourseList() {
     <>
       <PageTitle title="Courses" sub="Build a course by hand: modules, lessons with text, images, videos and tables, flashcards and quizzes."
         actions={<>
-          <button className="btn" disabled title="Arrives once Abder's AI course flow and prompts are in"><Sparkles size={15} />Create with AI · soon</button>
+          <Link to="/studio/create" className="btn"><Sparkles size={15} />Create with AI</Link>
           <button className="btn-primary" onClick={create}><Plus size={15} />New course</button>
         </>} />
       {err && <p className="mb-4 text-sm text-accent-soft">{err}</p>}

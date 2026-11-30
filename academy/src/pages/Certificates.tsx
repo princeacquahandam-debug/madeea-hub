@@ -1,6 +1,6 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Award, Printer } from "lucide-react";
+import { ArrowLeft, Award, Copy, PartyPopper, Printer, ShieldCheck } from "lucide-react";
 import { fmtDate, useMyCertificates, usePaths } from "@/lib/api";
 import { mediaUrl, supabase } from "@/lib/supabase";
 import { Empty, Loading, PageTitle } from "@/components/Shell";
@@ -39,6 +39,8 @@ interface CertData {
 /** A printable certificate. "Print or save as PDF" uses the browser's print. */
 export function CertificateView() {
   const { code } = useParams();
+  const [sp] = useSearchParams();
+  const fresh = sp.get("new") === "1";
   const q = useQuery({
     queryKey: ["cert", code],
     queryFn: async () => {
@@ -51,13 +53,25 @@ export function CertificateView() {
   const c = q.data;
   if (!c) return <p className="py-16 text-center text-muted">Certificate not found.</p>;
   const sig = mediaUrl(c.signature_path);
+  // SI-4.4: the verification link is printed on every certificate and its PDF.
+  const verifyUrl = `${window.location.origin}/verify/${c.code}`;
+  const verifyShown = verifyUrl.replace(/^https?:\/\//, "");
 
   return (
     <>
-      <div className="no-print mb-4 flex items-center gap-2">
+      {fresh && (
+        <div className="no-print mb-5 rounded-xl border border-good/30 bg-good/10 p-5 text-center">
+          <PartyPopper size={30} className="mx-auto mb-2 text-good" />
+          <p className="text-xl font-extrabold">Congratulations, you earned your certificate!</p>
+          <p className="mt-1 text-sm text-muted">{c.path} · {fmtDate(c.issued_at)}. Download it as a PDF, or share the verification link so anyone can check it.</p>
+        </div>
+      )}
+      <div className="no-print mb-4 flex flex-wrap items-center gap-2">
         <Link to="/certificates" className="btn-ghost -ml-2"><ArrowLeft size={15} />Certificates</Link>
         <div className="flex-1" />
-        <button className="btn-primary" onClick={() => window.print()}><Printer size={15} />Print or save as PDF</button>
+        <button className="btn" onClick={() => { void navigator.clipboard?.writeText(verifyUrl); }} title={verifyUrl}><Copy size={15} />Copy verification link</button>
+        <Link to={`/verify/${c.code}`} className="btn"><ShieldCheck size={15} />Verify</Link>
+        <button className="btn-primary" onClick={() => window.print()}><Printer size={15} />Download PDF</button>
       </div>
       <div className="mx-auto aspect-[1.414] w-full max-w-4xl rounded-2xl border-[10px] border-double border-accent/40 bg-white p-[5%] text-center text-[#1c1c1e] print:max-w-none print:border-[#d2562b]">
         <div className="flex h-full flex-col items-center justify-between">
@@ -76,7 +90,8 @@ export function CertificateView() {
             <div>
               <p className="text-[#6e6e73]">Date</p>
               <p className="font-semibold">{fmtDate(c.issued_at)}</p>
-              <p className="mt-2 text-xs text-[#74747a]">Certificate no. {c.code}</p>
+              <p className="mt-2 text-xs text-[#74747a]">Verification ID <span className="font-mono font-semibold">{c.code}</span></p>
+              <p className="text-[10px] text-[#74747a]">Verify at {verifyShown}</p>
             </div>
             <div className="min-w-[12rem] text-center">
               {sig ? <img src={sig} alt="Signature" className="mx-auto h-14 object-contain" /> : <div className="h-14" />}

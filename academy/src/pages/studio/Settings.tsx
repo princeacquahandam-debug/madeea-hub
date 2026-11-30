@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Eraser, PenLine, Save, Upload } from "lucide-react";
+import { Check, Eraser, KeyRound, PenLine, Save, ShieldCheck, Upload, Users } from "lucide-react";
+import { HUB_URL } from "@/lib/supabase";
 import { useSettings } from "@/lib/api";
 import { errText, mediaUrl, supabase, uploadMedia } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
@@ -50,7 +51,8 @@ export default function Settings() {
 
   return (
     <>
-      <PageTitle title="Settings" sub="The Academy's name and the certificate signature." />
+      <PageTitle eyebrow="Academy" title="Settings" sub="Academy-wide settings that apply to every learner." />
+      <SingleSignOn />
       {msg && <p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card space-y-3 p-5">
@@ -89,6 +91,60 @@ export default function Settings() {
         </section>
       </div>
     </>
+  );
+}
+
+/**
+ * Abder's Phase 1 "Studio Settings: the connection and who gets which role".
+ * The Academy already shares Executive OS's sign-in (his option B: both apps on
+ * the same identity service, Supabase), so this section shows how it works
+ * today rather than fields to configure.
+ */
+function SingleSignOn() {
+  const tick = (t: string) => <li className="flex items-start gap-2"><Check size={15} className="mt-0.5 shrink-0 text-good" />{t}</li>;
+  return (
+    <div className="mb-5 grid gap-4 lg:grid-cols-2">
+      <section className="card p-5 lg:col-span-2">
+        <div className="mb-3 flex items-center gap-2">
+          <KeyRound size={16} className="text-accent-soft" /><h2 className="font-bold">Single sign-on</h2>
+          <span className="chip-good ml-auto"><Check size={11} />Connected</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
+          <span className="grid h-9 w-9 place-items-center rounded-lg bg-accent-strong text-sm font-extrabold text-on-accent">M</span>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Made/EA Executive OS</p>
+            <p className="text-xs text-muted">Same accounts as Executive OS · "Continue with Made/EA" and Learn → MadeEA Academy sign people in with no second password</p>
+          </div>
+          <a href={`${HUB_URL}/academy-sso`} className="btn">Test sign-in</a>
+        </div>
+      </section>
+      <section className="card p-5">
+        <div className="mb-3 flex items-center gap-2"><Users size={16} className="text-accent-soft" /><h2 className="font-bold">Accounts and roles</h2></div>
+        <ul className="mb-4 space-y-1.5 text-sm">
+          {tick("Everyone with an Executive OS team account can open the academy; no separate invitation")}
+          {tick("Name and email come from Executive OS")}
+          {tick("Removed from Executive OS means no access to the academy")}
+          {tick("Client portal accounts can't sign in")}
+        </ul>
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Executive OS role</th><th className="pb-2 font-semibold">Academy role</th></tr></thead>
+          <tbody>
+            <tr className="border-t border-border"><td className="py-2">Owner, Admin</td><td><span className="chip-accent">Admin</span></td></tr>
+            <tr className="border-t border-border"><td className="py-2">Manager, Team member</td><td><span className="chip">Learner</span></td></tr>
+          </tbody>
+        </table>
+        <p className="mt-3 text-xs text-faint">To make someone a trainer or admin in the academy only, change their role in Learners. Their Executive OS role stays the same.</p>
+      </section>
+      <section className="card p-5">
+        <div className="mb-3 flex items-center gap-2"><ShieldCheck size={16} className="text-accent-soft" /><h2 className="font-bold">Sign-in rules</h2></div>
+        <ul className="space-y-1.5 text-sm">
+          {tick("Made/EA sign-in for everyone, plus email and password (the Executive OS password)")}
+          {tick("Passwords are set and changed in Executive OS; the academy stores none of its own")}
+          {tick("Forgot password sends a one-time link that expires; repeated failed sign-ins are slowed down")}
+        </ul>
+        <p className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-xs text-muted">Signing out of the academy doesn't sign people out of Executive OS yet. A single sign-out for both is on the roadmap.</p>
+      </section>
+    </div>
   );
 }
 

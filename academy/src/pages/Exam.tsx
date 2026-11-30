@@ -91,7 +91,7 @@ export default function Exam() {
           <p className="text-sm text-muted">Pass mark {result.pass_pct}%</p>
           {!result.passed && result.attempts_left != null && <p className="mt-2 text-sm text-muted">{result.attempts_left} attempt{result.attempts_left === 1 ? "" : "s"} left.</p>}
           <div className="mt-5 flex justify-center gap-2">
-            {result.certificate && <Link to={`/certificate/${result.certificate}`} className="btn-primary">View your certificate</Link>}
+            {result.certificate && <Link to={`/certificate/${result.certificate}?new=1`} className="btn-primary">View your certificate</Link>}
             <Link to={back} className="btn">Back to the path</Link>
           </div>
         </div>

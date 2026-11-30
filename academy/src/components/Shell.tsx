@@ -1,92 +1,196 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Link, useLocation } from "react-router-dom";
 import {
-  ArrowLeft, Award, BarChart3, BookOpen, GraduationCap, LayoutDashboard, LogOut, MessageSquare, Moon,
-  Route as RouteIcon, Settings as SettingsIcon, Sun, Users,
+  ArrowLeft, Award, BarChart3, BookOpen, ChevronDown, ExternalLink, LayoutDashboard, LogOut, Menu,
+  Route as RouteIcon, Settings as SettingsIcon, Sparkles, Star, User, Users, X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { HUB_URL } from "@/lib/supabase";
+import { pct, useAssignedPathIds, useCourses, useLessonIndex, useMyProgress, usePathCourses, usePaths } from "@/lib/api";
+import { watchSystemTheme } from "@/lib/theme";
 
-function ThemeToggle() {
-  const [t, setT] = useState(() => document.documentElement.getAttribute("data-theme") ?? "dark");
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", t);
-    try { localStorage.setItem("madeea-academy-theme", t); } catch { /* private mode */ }
-  }, [t]);
+/** The MADE/EA ACADEMY wordmark from Abder's designs. */
+export function Wordmark({ light = false }: { light?: boolean }) {
   return (
-    <button className="btn-ghost" onClick={() => setT(t === "dark" ? "light" : "dark")} aria-label="Switch light or dark" title="Light or dark">
-      {t === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-    </button>
+    <span className="inline-flex flex-col leading-none">
+      <span className={`text-[17px] font-extrabold tracking-tight ${light ? "text-white" : "text-text"}`}>
+        MADE<span className={light ? "text-white/70" : "text-accent"}>/</span>EA
+      </span>
+      <span className={`mt-0.5 text-[9px] font-bold tracking-[0.32em] ${light ? "text-white/80" : "text-accent"}`}>ACADEMY</span>
+    </span>
   );
 }
 
-const learnerNav = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/certificates", label: "Certificates", icon: Award },
+type Item = { to: string; label: string; icon: typeof BookOpen; end?: boolean; adminOnly?: boolean };
+type Group = { title?: string; items: Item[] };
+
+const studioGroups: Group[] = [
+  { items: [{ to: "/studio", label: "Dashboard", icon: LayoutDashboard, end: true }] },
+  { title: "Content", items: [
+    { to: "/studio/courses", label: "Courses", icon: BookOpen },
+    { to: "/studio/paths", label: "Learning Paths", icon: RouteIcon },
+  ] },
+  { title: "People", items: [
+    { to: "/studio/learners", label: "Learners", icon: Users },
+    { to: "/studio/reports", label: "Reports", icon: BarChart3 },
+    { to: "/studio/reviews", label: "Reviews", icon: Star },
+  ] },
+  { title: "Academy", items: [{ to: "/studio/settings", label: "Settings", icon: SettingsIcon, adminOnly: true }] },
 ];
 
-const studioNav = [
-  { to: "/studio", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/studio/courses", label: "Courses", icon: BookOpen },
-  { to: "/studio/paths", label: "Learning paths", icon: RouteIcon },
-  { to: "/studio/learners", label: "Learners", icon: Users },
-  { to: "/studio/reports", label: "Reports", icon: BarChart3 },
-  { to: "/studio/reviews", label: "Reviews", icon: MessageSquare },
-  { to: "/studio/settings", label: "Settings", icon: SettingsIcon, adminOnly: true },
-];
+const linkCls = ({ isActive }: { isActive: boolean }) =>
+  `flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm ${isActive ? "bg-accent-bg font-semibold text-accent-soft" : "text-muted hover:bg-surface-2 hover:text-text"}`;
 
-export function Shell({ children }: { children: ReactNode }) {
-  const { me, isStaff, isAdmin, signOut } = useAuth();
-  const { pathname } = useLocation();
-  const inStudio = pathname.startsWith("/studio");
-  const nav = (inStudio ? studioNav : learnerNav).filter((n) => !("adminOnly" in n && n.adminOnly) || isAdmin);
-
+/** Learner sidebar: Overview, each assigned learning path with its progress, Certificates, Profile. */
+function LearnerNav({ onPick }: { onPick: () => void }) {
+  const { isStaff } = useAuth();
+  const assigned = useAssignedPathIds(isStaff);
+  const paths = usePaths();
+  const pcs = usePathCourses();
+  const courses = useCourses();
+  const idx = useLessonIndex();
+  const prog = useMyProgress();
+  const mine = (paths.data ?? []).filter((p) => p.status === "published" && (!isStaff || assigned.data?.has(p.id)));
+  const pctOf = (pathId: string) => {
+    const ls = (pcs.data ?? []).filter((pc) => pc.path_id === pathId)
+      .flatMap((pc) => ((courses.data ?? []).some((c) => c.id === pc.course_id && c.status === "published") ? idx.data?.get(pc.course_id) ?? [] : []));
+    return pct(ls.filter((l) => prog.data?.has(l)).length, ls.length);
+  };
   return (
-    <div className="min-h-screen">
-      <header className="no-print sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
-          <Link to={inStudio ? "/studio" : "/"} className="flex items-center gap-2 font-extrabold">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-accent-strong text-white"><GraduationCap size={17} /></span>
-            <span className="hidden sm:inline">MadeEA Academy</span>
-          </Link>
-          {isStaff && (
-            <div className="ml-2 flex rounded-lg border border-border p-0.5 text-sm">
-              <Link to="/" className={`rounded-md px-2.5 py-1 ${!inStudio ? "bg-surface-2 font-semibold" : "text-muted"}`}>Learn</Link>
-              <Link to="/studio" className={`rounded-md px-2.5 py-1 ${inStudio ? "bg-surface-2 font-semibold" : "text-muted"}`}>Studio</Link>
-            </div>
-          )}
-          <div className="flex-1" />
-          <a href={HUB_URL} className="btn-ghost" title="Back to MadeEA Hub">
-            <ArrowLeft size={15} /><span className="hidden md:inline">MadeEA Hub</span>
-          </a>
-          <ThemeToggle />
-          <span className="hidden max-w-[10rem] truncate text-sm text-muted lg:inline">{me?.name ?? me?.email}</span>
-          <button className="btn-ghost" onClick={signOut} title="Sign out" aria-label="Sign out"><LogOut size={16} /></button>
+    <>
+      <NavLink to="/" end className={linkCls} onClick={onPick}><LayoutDashboard size={16} />Overview</NavLink>
+      <p className="eyebrow mb-1 mt-5 px-2.5">Learning paths</p>
+      {mine.length === 0 && <p className="px-2.5 text-xs text-faint">None assigned yet</p>}
+      {mine.map((p) => (
+        <NavLink key={p.id} to={`/paths/${p.id}`} className={linkCls} onClick={onPick}>
+          <RouteIcon size={16} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{p.title}</span>
+          <span className="num text-[11px] text-faint">{pctOf(p.id)}%</span>
+        </NavLink>
+      ))}
+      <p className="eyebrow mb-1 mt-5 px-2.5">Achievements</p>
+      <NavLink to="/certificates" className={linkCls} onClick={onPick}><Award size={16} />Certificates</NavLink>
+      <p className="eyebrow mb-1 mt-5 px-2.5">Account</p>
+      <NavLink to="/profile" className={linkCls} onClick={onPick}><User size={16} />Profile</NavLink>
+    </>
+  );
+}
+
+function StudioNav({ onPick }: { onPick: () => void }) {
+  const { isAdmin } = useAuth();
+  return (
+    <>
+      {studioGroups.map((g, gi) => {
+        const items = g.items.filter((i) => !i.adminOnly || isAdmin);
+        if (!items.length) return null;
+        return (
+          <div key={gi}>
+            {g.title && <p className="eyebrow mb-1 mt-5 px-2.5">{g.title}</p>}
+            {items.map((n) => (
+              <NavLink key={n.to} to={n.to} end={n.end} className={linkCls} onClick={onPick}><n.icon size={16} />{n.label}</NavLink>
+            ))}
+          </div>
+        );
+      })}
+      <Link to="/studio/create" onClick={onPick} className="btn-primary mt-6 w-full justify-start"><Sparkles size={15} />Create with AI</Link>
+    </>
+  );
+}
+
+/** Account menu: who is signed in, how, and the way back to Executive OS (Abder's Phase 1 design). */
+function AccountMenu() {
+  const { me, signOut } = useAuth();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const name = me?.name ?? me?.email ?? "";
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
+  const item = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-2";
+  return (
+    <div className="relative" ref={ref}>
+      <button className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-surface-2" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}>
+        <span className="grid h-7 w-7 place-items-center rounded-full bg-accent-bg text-[11px] font-bold text-accent-soft">{initials}</span>
+        <span className="hidden max-w-[9rem] truncate text-sm font-medium sm:inline">{name.split(" ")[0]}</span>
+        <ChevronDown size={14} className="text-faint" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-50 mt-1 w-64 rounded-xl border border-border bg-surface p-2 shadow-lg">
+          <div className="px-2 py-1.5">
+            <p className="truncate font-semibold">{me?.name ?? "Signed in"}</p>
+            <p className="truncate text-xs text-muted">{me?.email}</p>
+            <span className="chip-good mt-2">Signed in with MADE/EA</span>
+          </div>
+          <div className="my-1 border-t border-border" />
+          <a href={HUB_URL} className={item} role="menuitem"><ExternalLink size={14} />Back to Executive OS</a>
+          <Link to="/profile" onClick={() => setOpen(false)} className={item} role="menuitem"><User size={14} />Profile &amp; settings</Link>
+          <Link to="/certificates" onClick={() => setOpen(false)} className={item} role="menuitem"><Award size={14} />My certificates</Link>
+          <button onClick={signOut} className={item} role="menuitem"><LogOut size={14} />Sign out of the Academy</button>
         </div>
-        <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2">
-          {nav.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end={"end" in n ? n.end : false}
-              className={({ isActive }) =>
-                `flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm ${isActive ? "bg-accent/15 font-semibold text-accent-soft" : "text-muted hover:bg-surface-2 hover:text-text"}`
-              }
-            >
-              <n.icon size={15} />{n.label}
-            </NavLink>
-          ))}
-        </nav>
-      </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      )}
     </div>
   );
 }
 
-export function PageTitle({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
+export function Shell({ children }: { children: ReactNode }) {
+  const { isStaff } = useAuth();
+  const { pathname } = useLocation();
+  const inStudio = pathname.startsWith("/studio");
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => watchSystemTheme(), []);
+  useEffect(() => { setDrawer(false); }, [pathname]);
+
+  const nav = inStudio ? <StudioNav onPick={() => setDrawer(false)} /> : <LearnerNav onPick={() => setDrawer(false)} />;
+
+  return (
+    <div className="min-h-screen lg:flex">
+      {/* Sidebar: always on wide screens, a drawer on phones. */}
+      <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface px-3 py-4 lg:flex">
+        <Link to={inStudio ? "/studio" : "/"} className="mb-6 px-2.5"><Wordmark /></Link>
+        <nav className="flex flex-col">{nav}</nav>
+      </aside>
+      {drawer && (
+        <div className="no-print fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setDrawer(false)}>
+          <aside className="h-full w-72 max-w-[85vw] overflow-y-auto bg-surface px-3 py-4" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-6 flex items-center justify-between px-2.5">
+              <Wordmark />
+              <button className="btn-ghost" onClick={() => setDrawer(false)} aria-label="Close menu"><X size={17} /></button>
+            </div>
+            <nav className="flex flex-col">{nav}</nav>
+          </aside>
+        </div>
+      )}
+
+      <div className="min-w-0 flex-1">
+        <header className="no-print sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
+          <div className="flex h-14 items-center gap-2 px-4 lg:px-6">
+            <button className="btn-ghost lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu"><Menu size={18} /></button>
+            <Link to={inStudio ? "/studio" : "/"} className="lg:hidden"><Wordmark /></Link>
+            <div className="flex-1" />
+            {isStaff && (
+              <div className="flex rounded-lg border border-border p-0.5 text-sm">
+                <Link to="/studio" className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${inStudio ? "bg-surface-2 font-semibold" : "text-muted"}`}><Sparkles size={13} /><span className="hidden sm:inline">Studio</span></Link>
+                <Link to="/" className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${!inStudio ? "bg-surface-2 font-semibold" : "text-muted"}`}><BookOpen size={13} /><span className="hidden sm:inline">My Learning</span></Link>
+              </div>
+            )}
+            <a href={HUB_URL} className="btn hidden md:inline-flex" title="Back to Executive OS (MadeEA Hub)"><ArrowLeft size={14} />Executive OS</a>
+            <AccountMenu />
+          </div>
+        </header>
+        <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export function PageTitle({ title, sub, actions, eyebrow }: { title: string; sub?: ReactNode; actions?: ReactNode; eyebrow?: string }) {
   return (
     <div className="mb-5 flex flex-wrap items-end gap-3">
       <div className="min-w-0 flex-1">
+        {eyebrow && <p className="eyebrow mb-1">{eyebrow}</p>}
         <h1 className="text-2xl font-extrabold">{title}</h1>
         {sub && <p className="mt-1 text-sm text-muted">{sub}</p>}
       </div>

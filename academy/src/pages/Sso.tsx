@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
+import { markLanding } from "./Public";
 
 /**
  * Landing page for "Open MadeEA Academy" in the Hub. The Hub sends a one-time
@@ -22,7 +23,11 @@ export default function Sso() {
     if (!t) { setErr("This sign-in link is incomplete. Open the Academy from the Hub again."); return; }
     supabase.auth.verifyOtp({ token_hash: t, type: "email" }).then(({ error }) => {
       if (error) setErr("This sign-in link has expired or was already used. Open the Academy from the Hub again.");
-      else nav(next && next.startsWith("/") && !next.startsWith("//") ? next : "/", { replace: true });
+      else {
+        const safe = next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+        if (!safe) markLanding();
+        nav(safe ?? "/", { replace: true });
+      }
     });
   }, [nav]);
 
