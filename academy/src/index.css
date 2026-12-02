@@ -94,3 +94,8 @@ body { @apply bg-bg font-sans text-text antialiased; }
   .no-print { display: none !important; }
   body { background: white; }
 }
+
+@media print {
+  @page { size: A4 landscape; margin: 0; }
+  .cert { box-shadow: none; }
+}

@@ -32,7 +32,7 @@ export interface Path {
 export interface PathCourse { path_id: string; course_id: string; position: number }
 export interface Audience { path_id: string; kind: "user" | "region" | "team"; value: string }
 export interface Certificate { id: string; user_id: string; path_id: string; score: number | null; code: string; issued_at: string }
-export interface Exam { id: string; path_id: string; started_at: string; submitted_at: string | null; score: number | null; total: number | null; passed: boolean | null }
+export interface Exam { id: string; path_id: string; started_at: string; submitted_at: string | null; score: number | null; total: number | null; passed: boolean | null; timed_out?: boolean }
 export interface Me { user_id: string; role: Role | null; workspace_id: string | null; name: string | null; email: string | null }
 export interface Person {
   user_id: string; name: string; email: string; hub_role: string; role: Role; region: string | null; team: string | null;
@@ -42,6 +42,8 @@ export interface Settings {
   workspace_id: string; academy_name: string; signer_name: string | null; signer_title: string | null; signature_path: string | null;
   /** 0112: who may still sign in with a password, and how long a session lasts (hours). */
   password_signin?: "everyone" | "admins"; session_hours?: number;
+  /** 0116 (Learner PRD): welcome message on Overview, pass mark for every knowledge check, course reviews on or off. */
+  welcome_message?: string | null; check_pass_pct?: number; reviews_enabled?: boolean;
 }
 
 export const LEVELS: { value: Level; label: string }[] = [
@@ -150,9 +152,61 @@ export const useMyExams = (pathId: string | undefined) =>
     enabled: !!pathId,
     queryFn: async () => {
       const { data: u } = await supabase.auth.getUser();
-      return (await must(supabase.from("acad_exams").select("id, path_id, started_at, submitted_at, score, total, passed")
+      return (await must(supabase.from("acad_exams").select("id, path_id, started_at, submitted_at, score, total, passed, timed_out")
         .eq("user_id", u.user?.id ?? "").eq("path_id", pathId!).order("started_at", { ascending: false }))) as Exam[];
     },
+  });
+
+/** Every final-assessment attempt of mine (Overview scores, activity and streak). */
+export const useMyAllExams = () =>
+  useQuery({
+    queryKey: ["my-exams-all"],
+    queryFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
+      return (await must(supabase.from("acad_exams").select("id, path_id, started_at, submitted_at, score, total, passed, timed_out")
+        .eq("user_id", u.user?.id ?? "").order("started_at", { ascending: false }).limit(100))) as Exam[];
+    },
+  });
+
+/** Modules that have a knowledge check (multiple-choice questions). */
+export const useCheckIndex = () =>
+  useQuery({
+    queryKey: ["check-index"],
+    queryFn: async () => {
+      const rows = (await must(supabase.from("acad_questions").select("module_id").eq("kind", "choice").not("module_id", "is", null))) as { module_id: string }[];
+      return new Set(rows.map((r) => r.module_id));
+    },
+  });
+
+/** Profile & settings (0116): Executive OS values win; the learner fills the gaps. */
+export interface MyProfile {
+  name: string | null; email: string | null; hub_job_title: string | null; hub_department: string | null;
+  job_title: string | null; department: string | null; bio: string | null; weekly_goal: number;
+  theme: "system" | "light" | "dark"; member_since: string | null; has_password: boolean;
+}
+export const useMyProfile = (enabled = true) =>
+  useQuery({
+    queryKey: ["my-profile"],
+    enabled,
+    queryFn: async () => (await must(supabase.rpc("acad_my_profile"))) as MyProfile,
+  });
+
+export interface MyReview { id: string; course_id: string; rating: number; comment: string | null; created_at: string }
+export const useMyReviews = () =>
+  useQuery({
+    queryKey: ["my-reviews"],
+    queryFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
+      return (await must(supabase.from("acad_reviews").select("id, course_id, rating, comment, created_at").eq("user_id", u.user?.id ?? "").order("created_at", { ascending: false }))) as MyReview[];
+    },
+  });
+
+export interface PathReview { course_id: string; course: string; rating: number; comment: string | null; author: string; created_at: string }
+export const usePathReviews = (pathId: string | undefined) =>
+  useQuery({
+    queryKey: ["path-reviews", pathId],
+    enabled: !!pathId,
+    queryFn: async () => (await must(supabase.rpc("acad_path_reviews", { p_path: pathId }))) as PathReview[],
   });
 
 export const useSettings = () =>
@@ -233,11 +287,11 @@ export const useTitleIndex = () =>
     queryFn: async () => {
       const [mods, lessons] = await Promise.all([
         must(supabase.from("acad_modules").select("id, title, course_id, position")),
-        must(supabase.from("acad_lessons").select("id, title, module_id")),
+        must(supabase.from("acad_lessons").select("id, title, module_id, position")),
       ]);
       return {
         modules: new Map((mods as { id: string; title: string; course_id: string; position: number }[]).map((m) => [m.id, m])),
-        lessons: new Map((lessons as { id: string; title: string; module_id: string }[]).map((l) => [l.id, l])),
+        lessons: new Map((lessons as { id: string; title: string; module_id: string; position: number }[]).map((l) => [l.id, l])),
       };
     },
   });

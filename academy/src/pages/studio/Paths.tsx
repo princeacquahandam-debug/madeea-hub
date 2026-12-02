@@ -245,7 +245,7 @@ export function PathEditor() {
         {p.has_final && (
           <>
             <div className="mb-4 grid gap-3 sm:grid-cols-4">
-              <div><label className="label">Pass mark (%)</label><input type="number" min={1} max={100} className="input" value={p.pass_pct} onChange={(e) => setP({ pass_pct: num(e.target.value, 1, 100) ?? 80 })} /></div>
+              <div><label className="label">Pass mark (%)</label><input type="number" min={1} max={100} className="input" value={p.pass_pct} onChange={(e) => setP({ pass_pct: num(e.target.value, 1, 100) ?? 70 })} /></div>
               <div><label className="label">Questions per attempt</label><input type="number" min={1} max={200} className="input" value={p.exam_size} onChange={(e) => setP({ exam_size: num(e.target.value, 1, 200) ?? 20 })} /></div>
               <div><label className="label">Time limit (minutes)</label><input type="number" min={1} max={600} className="input" placeholder="None" value={p.time_limit_min ?? ""} onChange={(e) => setP({ time_limit_min: num(e.target.value, 1, 600) })} /></div>
               <div><label className="label">Attempts allowed</label><input type="number" min={1} max={50} className="input" placeholder="Unlimited" value={p.attempts_allowed ?? ""} onChange={(e) => setP({ attempts_allowed: num(e.target.value, 1, 50) })} /></div>

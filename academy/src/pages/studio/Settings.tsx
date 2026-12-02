@@ -53,7 +53,8 @@ export default function Settings() {
     <>
       <PageTitle eyebrow="Academy" title="Settings" sub="Academy-wide settings that apply to every learner." />
       <SingleSignOn />
-      {msg && <p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
+      <LearnerSettings />
+      {msg &&<p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card min-w-0 space-y-3 p-5">
           <h2 className="font-bold">Certificate</h2>
@@ -354,5 +355,61 @@ function SignaturePad({ onDone }: { onDone: (b: Blob) => void }) {
         <button className="btn-primary" disabled={empty} onClick={() => ref.current!.toBlob((b) => b && onDone(b), "image/png")}>Use this signature</button>
       </div>
     </div>
+  );
+}
+
+/**
+ * What learners see (Learner PRD): the welcome message on Overview (LE-1.6),
+ * the pass mark for every knowledge check (LE-5.3, default 70%) and whether
+ * learners rate courses when they finish them (LE-3.6).
+ */
+function LearnerSettings() {
+  const { me } = useAuth();
+  const s = useSettings();
+  const qc = useQueryClient();
+  const [welcome, setWelcome] = useState("");
+  const [pass, setPass] = useState(70);
+  const [reviews, setReviews] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    if (s.data) { setWelcome(s.data.welcome_message ?? ""); setPass(s.data.check_pass_pct ?? 70); setReviews(s.data.reviews_enabled !== false); }
+  }, [s.data]);
+
+  const save = async () => {
+    if (!Number.isInteger(pass) || pass < 1 || pass > 100) { setMsg({ ok: false, text: "The pass mark is a whole number from 1 to 100." }); return; }
+    setBusy(true); setMsg(null);
+    const { error } = await supabase.from("acad_settings").upsert({
+      workspace_id: me?.workspace_id ?? "", welcome_message: welcome.trim() || null, check_pass_pct: pass, reviews_enabled: reviews,
+      updated_at: new Date().toISOString(),
+    });
+    setBusy(false);
+    if (error) setMsg({ ok: false, text: /column/i.test(error.message) ? "Run migration 0116 in Supabase first." : errText(error) });
+    else { setMsg({ ok: true, text: "Saved. Learners see it straight away." }); await qc.invalidateQueries({ queryKey: ["settings"] }); }
+  };
+
+  return (
+    <section className="card mb-4 space-y-3 p-5">
+      <h2 className="font-bold">Learners</h2>
+      <div>
+        <label className="label" htmlFor="ls-welcome">Welcome message on My Learning (optional)</label>
+        <textarea id="ls-welcome" className="textarea" rows={2} maxLength={500} placeholder="e.g. Welcome to the team! Start with New Hire Onboarding this week." value={welcome} onChange={(e) => setWelcome(e.target.value)} />
+      </div>
+      <div className="flex flex-wrap items-end gap-6">
+        <div>
+          <label className="label" htmlFor="ls-pass">Knowledge check pass mark (%)</label>
+          <input id="ls-pass" type="number" min={1} max={100} className="input w-28" value={pass} onChange={(e) => setPass(Math.round(Number(e.target.value) || 0))} />
+        </div>
+        <label className="flex items-center gap-2 pb-2 text-sm">
+          <input type="checkbox" checked={reviews} onChange={(e) => setReviews(e.target.checked)} />
+          Ask learners to rate each course when they finish it
+        </label>
+      </div>
+      <p className="text-xs text-faint">The pass mark applies to every module's knowledge check. A final assessment has its own pass mark, time limit and attempts, set on its learning path.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="btn-primary" onClick={save} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save"}</button>
+        {msg && <p className={`text-sm ${msg.ok ? "text-good" : "text-accent-soft"}`}>{msg.text}</p>}
+      </div>
+    </section>
   );
 }

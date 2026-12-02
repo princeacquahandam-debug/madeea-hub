@@ -1,178 +1,227 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, Layers, ListChecks, Lock, Menu, RotateCcw, Star, X } from "lucide-react";
-import { moduleLabel, passedModules, useCourseTree, useMyProgress, useMyQuizAttempts, type CourseTree, type Flashcard, type Question } from "@/lib/api";
+import {
+  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, Layers, ListChecks, Lock, RotateCcw, Shuffle, X,
+} from "lucide-react";
+import { moduleLabel, useCourseTree, useMyReviews, useSettings, type CourseTree, type Flashcard, type Question } from "@/lib/api";
+import { learnUrl, useLearning } from "@/lib/progress";
 import { errText, supabase } from "@/lib/supabase";
 import { Blocks } from "@/components/Blocks";
 import { Loading } from "@/components/Shell";
+import { RateCourse } from "@/components/RateCourse";
 
 type Step =
-  | { kind: "lesson"; moduleIdx: number; lessonId: string; title: string }
+  | { kind: "lesson"; moduleIdx: number; lessonId: string; title: string; n: number; of: number }
   | { kind: "cards"; moduleIdx: number; title: string }
   | { kind: "quiz"; moduleIdx: number; title: string };
 
 function stepsOf(tree: CourseTree): Step[] {
   const out: Step[] = [];
   tree.modules.forEach((m, i) => {
-    m.lessons.forEach((l) => out.push({ kind: "lesson", moduleIdx: i, lessonId: l.id, title: l.title }));
+    m.lessons.forEach((l, li) => out.push({ kind: "lesson", moduleIdx: i, lessonId: l.id, title: l.title, n: li + 1, of: m.lessons.length }));
     if (m.flashcards.length) out.push({ kind: "cards", moduleIdx: i, title: "Flashcards" });
-    if (m.questions.length) out.push({ kind: "quiz", moduleIdx: i, title: "Quiz" });
+    if (m.questions.length) out.push({ kind: "quiz", moduleIdx: i, title: "Knowledge check" });
   });
   return out;
 }
 
 /**
- * The focused player (Abder: "only the content needs to be there, nothing
- * else"). No site navigation; an outline that opens on demand, the content,
- * and Back / Next. Used by learners and, with preview, by Studio.
+ * The focus-mode player (Learner PRD 06.3 to 06.5): no site header, sidebar or
+ * footer; only the course, a Contents drawer and progress. Used by learners
+ * and, with preview, by Studio.
  */
 export default function Player({ preview = false }: { preview?: boolean }) {
-  const { courseId } = useParams();
+  const { courseId, pathId } = useParams();
   const [sp, setSp] = useSearchParams();
   const nav = useNavigate();
   const qc = useQueryClient();
   const tree = useCourseTree(courseId);
-  const prog = useMyProgress();
-  const attempts = useMyQuizAttempts();
-  const [outline, setOutline] = useState(false);
+  const L = useLearning();
+  const settings = useSettings();
+  const [contents, setContents] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
 
   const steps = useMemo(() => (tree.data ? stepsOf(tree.data) : []), [tree.data]);
+  const ps = courseId ? L.pathFor(courseId, pathId) : undefined;
+  const cs = ps?.courses.find((c) => c.course.id === courseId);
+  const done = L.done;
+  const passed = L.passed;
+  const passKey = [...passed].sort().join(",");
 
   /**
-   * Abder's player: modules unlock in order. A module opens once the one before
-   * it is finished: every lesson read and, when it has one, its knowledge check
-   * passed. Preview (Studio) is never locked.
+   * Modules open in order (LE-3.4): the next opens once the one before is
+   * done, meaning its knowledge check is passed or, when it has none, every
+   * lesson is finished. Preview (Studio) is never locked.
    */
   const unlockedUpTo = useMemo(() => {
     if (preview || !tree.data) return Infinity;
-    const passed = passedModules(attempts.data);
     const mods = tree.data.modules;
     for (let i = 0; i < mods.length - 1; i++) {
       const m = mods[i];
-      const read = m.lessons.every((l) => prog.data?.has(l.id));
       const hasCheck = m.questions.some((q) => q.kind === "choice");
-      if (!read || (hasCheck && !passed.has(m.id))) return i;
+      const isDone = hasCheck ? passed.has(m.id) : m.lessons.every((l) => done.has(l.id));
+      if (!isDone) return i;
     }
     return mods.length - 1;
-  }, [tree.data, prog.data, attempts.data, preview]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree.data, done, passKey, preview]);
   const lastAllowed = useMemo(() => {
     let last = -1;
     steps.forEach((s, i) => { if (s.moduleIdx <= unlockedUpTo) last = i; });
     return Math.max(last, 0);
   }, [steps, unlockedUpTo]);
 
+  // Pick up exactly where they stopped (US2): the first unfinished lesson or unpassed check.
   const firstUndone = useMemo(() => {
-    if (preview || !prog.data) return 0;
-    const i = steps.findIndex((s) => s.kind === "lesson" && !prog.data!.has(s.lessonId));
-    return i < 0 ? 0 : Math.min(i, lastAllowed);
-  }, [steps, prog.data, preview, lastAllowed]);
+    if (preview) return 0;
+    const i = steps.findIndex((s, si) => si <= lastAllowed && (
+      (s.kind === "lesson" && !done.has(s.lessonId)) || (s.kind === "quiz" && tree.data && !passed.has(tree.data.modules[s.moduleIdx].id))));
+    return i < 0 ? 0 : i;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [steps, done, passKey, preview, lastAllowed]);
   const stepParam = sp.get("step");
   const idx = Math.min(stepParam != null ? Number(stepParam) || 0 : firstUndone, lastAllowed, Math.max(steps.length - 1, 0));
   const step = steps[idx];
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [idx]);
+  const go = useCallback((i: number) => { setFinished(false); setSp((p) => { const n = new URLSearchParams(p); n.set("step", String(i)); return n; }, { replace: true }); }, [setSp]);
 
-  if (tree.isLoading || prog.isLoading || attempts.isLoading) return <Loading />;
+  if (tree.isLoading || L.loading) return <Loading />;
   if (!tree.data) return <p className="py-16 text-center text-muted">This course isn't available to you.</p>;
   const { course, modules } = tree.data;
-  const exitTo = preview ? `/studio/courses/${course.id}` : "/";
+  const exitTo = preview ? `/studio/courses/${course.id}` : ps ? `/paths/${ps.path.id}` : "/";
 
-  const go = (i: number) => setSp((p) => { const n = new URLSearchParams(p); n.set("step", String(i)); return n; }, { replace: true });
+  // A locked course can't be opened, even by typing its address (acceptance criteria).
+  if (!preview && cs && !cs.unlocked) {
+    const before = ps!.courses[ps!.courses.findIndex((c) => c.course.id === course.id) - 1];
+    return (
+      <div className="grid min-h-screen place-items-center px-4">
+        <div className="card w-full max-w-md p-6 text-center">
+          <Lock size={28} className="mx-auto mb-3 text-faint" />
+          <p className="font-semibold">{course.title} is still locked</p>
+          <p className="mt-1 text-sm text-muted">It opens when you finish {before ? before.course.title : "the course before it"}.</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {before && <Link to={learnUrl(ps!.path.id, before.course.id)} className="btn-primary">Go to {before.course.title}</Link>}
+            <Link to={exitTo} className="btn">Back to the path</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-  const markDone = async (lessonId: string) => {
-    if (preview || prog.data?.has(lessonId)) return;
-    const { error } = await supabase.from("acad_progress").upsert({ lesson_id: lessonId }, { onConflict: "user_id,lesson_id", ignoreDuplicates: true });
-    if (!error) {
-      await qc.invalidateQueries({ queryKey: ["my-progress"] });
-    }
+  // Saved in the background so moving on feels instant (PRD 08, Performance).
+  const markDone = (lessonId: string) => {
+    if (preview || done.has(lessonId)) return;
+    qc.setQueryData<Set<string>>(["my-progress"], (old) => new Set([...(old ?? []), lessonId]));
+    void supabase.from("acad_progress").upsert({ lesson_id: lessonId }, { onConflict: "user_id,lesson_id", ignoreDuplicates: true }).then(({ error }) => {
+      if (error) setSaveErr(`Your progress wasn't saved: ${errText(error)}`);
+      void qc.invalidateQueries({ queryKey: ["my-progress"] });
+      void qc.invalidateQueries({ queryKey: ["my-progress-rows"] });
+    });
   };
 
-  const next = async () => {
-    if (step?.kind === "lesson") await markDone(step.lessonId);
+  const next = () => {
+    if (step?.kind === "lesson") markDone(step.lessonId);
     if (idx < steps.length - 1) go(idx + 1);
     else setFinished(true);
   };
 
-  const doneCount = steps.filter((s) => s.kind === "lesson" && prog.data?.has(s.lessonId)).length;
-  const lessonCount = steps.filter((s) => s.kind === "lesson").length;
   const mod = step ? modules[step.moduleIdx] : null;
   const lesson = step?.kind === "lesson" ? mod?.lessons.find((l) => l.id === step.lessonId) : null;
+  const passPct = settings.data?.check_pass_pct ?? 70;
   // At the end of an unfinished module (its check not yet passed), Next can't go on.
   const blocked = !preview && !!step && step.kind !== "lesson" && idx === lastAllowed && idx < steps.length - 1;
+  const coursePct = preview ? Math.round(((idx + 1) * 100) / Math.max(steps.length, 1)) : cs?.pct ?? 0;
+  const where = step ? `Module ${step.moduleIdx + 1} · ${step.kind === "lesson" ? `Lesson ${step.n}` : step.title}` : "";
+  const nextStep = steps[idx + 1];
+  const nextLabel = idx === steps.length - 1 ? "Finish course" : nextStep?.kind === "quiz" ? "Take the Knowledge Check" : step?.kind === "lesson" ? "Next lesson" : "Next";
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-4xl items-center gap-3 px-4">
-          <button className="btn-ghost" onClick={() => setOutline(true)} aria-label="Course outline"><Menu size={17} /></button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold">{course.title}</p>
-            <div className="bar mt-1 max-w-xs"><span style={{ width: `${steps.length ? ((idx + 1) * 100) / steps.length : 0}%` }} /></div>
+      <header className="sticky top-0 z-30 border-b border-border bg-bg/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-3xl items-center gap-2 px-3">
+          <Link to={exitTo} className="btn-ghost shrink-0 px-2" aria-label="Exit to the learning path"><ChevronLeft size={16} /><span className="hidden sm:inline">Exit</span></Link>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="truncate text-sm font-bold">{step?.kind === "lesson" || !step ? course.title : step.title}</p>
+            <p className="truncate text-[11px] text-faint">{step?.kind === "lesson" ? where : mod ? moduleLabel(step!.moduleIdx, mod.title) : ""}</p>
           </div>
-          {preview && <span className="chip-warn">Preview</span>}
-          <Link to={exitTo} className="btn-ghost" aria-label="Close"><X size={17} /></Link>
+          {preview && <span className="chip-warn shrink-0">Preview</span>}
+          <span className="num hidden shrink-0 text-xs text-faint sm:inline" aria-label={`Course ${coursePct}% complete`}>{coursePct}%</span>
+          <button className="btn-ghost shrink-0 px-2" onClick={() => setContents(true)} aria-label="Contents"><Layers size={16} /><span className="hidden sm:inline">Contents</span></button>
         </div>
+        <div className="h-0.5 bg-border"><div className="h-full bg-accent transition-all" style={{ width: `${coursePct}%` }} /></div>
       </header>
 
-      {outline && (
-        <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setOutline(false)}>
-          <aside className="h-full w-80 max-w-[85vw] overflow-y-auto border-r border-border bg-surface p-4" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <p className="font-bold">Outline</p>
-              <button className="btn-ghost" onClick={() => setOutline(false)} aria-label="Close outline"><X size={16} /></button>
+      {contents && (
+        <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setContents(false)}>
+          <aside role="dialog" aria-label="Contents" className="ml-auto h-full w-80 max-w-[88vw] overflow-y-auto border-l border-border bg-surface p-4" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-1 flex items-center justify-between">
+              <p className="font-bold">Contents</p>
+              <button className="btn-ghost" onClick={() => setContents(false)} aria-label="Close contents"><X size={16} /></button>
             </div>
-            {!preview && <p className="mb-3 text-xs text-faint">{doneCount} of {lessonCount} lessons done</p>}
+            <p className="mb-3 text-xs text-faint">{course.title}{!preview && cs ? ` · ${cs.pct}% complete` : ""}</p>
             {modules.map((m, mi) => (
               <div key={m.id} className="mb-4">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">{moduleLabel(mi, m.title)}</p>
-                {mi > unlockedUpTo && <p className="mb-1 flex items-center gap-1.5 px-2 text-xs text-faint"><Lock size={12} />Opens when the module before is finished</p>}
-                {steps.map((s, si) => s.moduleIdx !== mi ? null : (
-                  <button key={si} onClick={() => { go(si); setOutline(false); setFinished(false); }} disabled={si > lastAllowed}
-                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50 ${si === idx ? "bg-accent/15 text-accent-soft" : "hover:bg-surface-2"}`}>
-                    {si > lastAllowed ? <Lock size={14} className="shrink-0 text-faint" />
-                      : s.kind === "lesson" ? (prog.data?.has(s.lessonId) && !preview ? <CheckCircle2 size={14} className="shrink-0 text-good" /> : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-border" />)
-                      : s.kind === "cards" ? <Layers size={14} className="shrink-0" /> : <ListChecks size={14} className="shrink-0" />}
-                    <span className="truncate">{s.title}</span>
-                  </button>
-                ))}
+                {mi > unlockedUpTo && <p className="mb-1 flex items-center gap-1.5 px-2 text-xs text-faint"><Lock size={12} />Opens when the module before is done</p>}
+                {steps.map((s, si) => {
+                  if (s.moduleIdx !== mi) return null;
+                  const isDone = !preview && ((s.kind === "lesson" && done.has(s.lessonId)) || (s.kind === "quiz" && passed.has(m.id)));
+                  return (
+                    <button key={si} onClick={() => { go(si); setContents(false); }} disabled={si > lastAllowed}
+                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50 ${si === idx ? "bg-accent-bg text-accent-soft" : "hover:bg-surface-2"}`}>
+                      {si > lastAllowed ? <Lock size={14} className="shrink-0 text-faint" />
+                        : isDone ? <CheckCircle2 size={14} className="shrink-0 text-good" />
+                        : s.kind === "cards" ? <Layers size={14} className="shrink-0" />
+                        : s.kind === "quiz" ? <ListChecks size={14} className="shrink-0" />
+                        : <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-border" />}
+                      <span className="truncate">{s.title}</span>
+                      {isDone && <span className="sr-only">done</span>}
+                    </button>
+                  );
+                })}
               </div>
             ))}
           </aside>
         </div>
       )}
 
-      <main className="mx-auto max-w-3xl px-4 py-8">
+      <main className="mx-auto max-w-3xl px-3 py-6 sm:px-4">
+        {saveErr && <p role="alert" className="mb-3 rounded-lg bg-accent/15 px-3 py-2 text-sm text-accent-soft">{saveErr}</p>}
         {steps.length === 0 ? (
           <p className="py-16 text-center text-muted">This course has no lessons yet.</p>
         ) : finished ? (
-          <CourseDone courseId={course.id} title={course.title} preview={preview} onBack={() => nav(exitTo)} />
+          <CourseDone pathId={ps?.path.id} courseId={course.id} title={course.title} preview={preview} onBack={() => nav(exitTo)} />
         ) : step && mod ? (
           <>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">{moduleLabel(step.moduleIdx, mod.title)}</p>
             {step.kind === "lesson" && lesson && (
-              <article>
-                <h1 className="mb-1 text-3xl font-extrabold">{lesson.title}</h1>
-                <p className="mb-6 text-sm text-faint">{lesson.minutes} min</p>
-                <Blocks blocks={lesson.blocks} />
+              <article className="card px-5 py-6 sm:px-8">
+                <h1 className="mb-1 text-2xl font-extrabold sm:text-3xl">{lesson.title}</h1>
+                <p className="mb-5 text-xs text-faint">{lesson.minutes} min read</p>
+                <div className="max-w-[68ch]"><Blocks blocks={lesson.blocks} /></div>
+                <p className="mt-8 text-center text-xs text-faint">Module {step.moduleIdx + 1} · Lesson {step.n} of {step.of}</p>
+                <Footer idx={idx} total={steps.length} blocked={false} onBack={() => go(idx - 1)} onNext={next} nextLabel={nextLabel} done={!preview && done.has(step.lessonId)} />
               </article>
             )}
-            {step.kind === "cards" && <Cards cards={mod.flashcards} />}
-            {step.kind === "quiz" && <Quiz key={mod.id} moduleId={mod.id} questions={mod.questions} passPct={mod.pass_pct} preview={preview} />}
-
-            {blocked && (
-              <p role="status" className="mt-8 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">
-                <Lock size={14} className="shrink-0" />Pass this knowledge check ({mod.pass_pct}%) to open the next module.
-              </p>
+            {step.kind === "cards" && (
+              <>
+                <Cards key={mod.id} module={moduleLabel(step.moduleIdx, mod.title)} cards={mod.flashcards} />
+                <Footer idx={idx} total={steps.length} blocked={blocked} onBack={() => go(idx - 1)} onNext={next} nextLabel={nextLabel} />
+              </>
             )}
-            <div className={`${blocked ? "mt-4" : "mt-10"} flex items-center justify-between border-t border-border pt-5`}>
-              <button className="btn" onClick={() => go(idx - 1)} disabled={idx === 0}><ArrowLeft size={15} />Back</button>
-              <span className="num text-xs text-faint">{idx + 1} / {steps.length}</span>
-              <button className="btn-primary" onClick={next} disabled={blocked}>
-                {idx === steps.length - 1 ? <>Finish<Check size={15} /></> : blocked ? <><Lock size={14} />Next module locked</> : <>Next<ArrowRight size={15} /></>}
-              </button>
-            </div>
+            {step.kind === "quiz" && (
+              <>
+                <Quiz key={mod.id} moduleId={mod.id} questions={mod.questions} passPct={passPct} preview={preview} />
+                {blocked && (
+                  <p role="status" className="mt-6 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">
+                    <Lock size={14} className="shrink-0" />Pass this knowledge check ({passPct}%) to open the next module.
+                  </p>
+                )}
+                <Footer idx={idx} total={steps.length} blocked={blocked} onBack={() => go(idx - 1)} onNext={next} nextLabel={blocked ? "Next module locked" : nextLabel} />
+              </>
+            )}
           </>
         ) : null}
       </main>
@@ -180,36 +229,73 @@ export default function Player({ preview = false }: { preview?: boolean }) {
   );
 }
 
-function Cards({ cards }: { cards: Flashcard[] }) {
+function Footer({ idx, total, blocked, onBack, onNext, nextLabel, done }: { idx: number; total: number; blocked: boolean; onBack: () => void; onNext: () => void; nextLabel: string; done?: boolean }) {
+  return (
+    <div className="mt-6 flex items-center justify-between gap-2 border-t border-border pt-4">
+      <button className="btn" onClick={onBack} disabled={idx === 0}><ArrowLeft size={15} /><span className="hidden sm:inline">Back</span></button>
+      <span className="num text-xs text-faint">{idx + 1} / {total}</span>
+      <button className="btn-primary" onClick={onNext} disabled={blocked}>
+        {blocked ? <Lock size={14} /> : done ? <ArrowRight size={15} /> : <Check size={15} />}{nextLabel}
+      </button>
+    </div>
+  );
+}
+
+/** Flashcards (LE-4.1 to 4.3): one card at a time, flip, shuffle, arrow keys. Practice only. */
+function Cards({ module, cards }: { module: string; cards: Flashcard[] }) {
+  const [order, setOrder] = useState(() => cards.map((_, i) => i));
   const [i, setI] = useState(0);
   const [flip, setFlip] = useState(false);
-  const c = cards[i];
+  const c = cards[order[i]];
+  const move = useCallback((d: number) => { setI((x) => Math.min(Math.max(x + d, 0), cards.length - 1)); setFlip(false); }, [cards.length]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest("input, textarea")) return;
+      if (e.key === "ArrowRight") move(1);
+      else if (e.key === "ArrowLeft") move(-1);
+      else if (e.key === " " && !(e.target as HTMLElement)?.closest("button")) { e.preventDefault(); setFlip((f) => !f); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [move]);
+  const shuffle = () => {
+    const o = [...order];
+    for (let k = o.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [o[k], o[j]] = [o[j], o[k]]; }
+    setOrder(o); setI(0); setFlip(false);
+  };
+  if (!c) return null;
   return (
     <div>
-      <h1 className="mb-1 text-3xl font-extrabold">Flashcards</h1>
-      <p className="mb-6 text-sm text-faint">Tap the card to see the answer. {i + 1} of {cards.length}</p>
+      <div className="mb-3 flex items-center justify-between text-xs text-muted">
+        <span>{module}</span>
+        <button className="btn-ghost h-7 px-2 text-xs" onClick={shuffle} disabled={cards.length < 2}><Shuffle size={13} />Shuffle</button>
+      </div>
       <button onClick={() => setFlip(!flip)}
-        className={`card grid min-h-[16rem] w-full place-items-center p-8 text-center transition-colors ${flip ? "border-accent bg-accent/5" : "hover:border-accent"}`}
-        aria-label={flip ? "Show the question" : "Show the answer"}>
+        className={`card mx-auto grid min-h-[15rem] w-full max-w-lg place-items-center p-8 text-center shadow-sm transition-colors ${flip ? "border-accent bg-accent-bg" : "hover:border-accent"}`}
+        aria-label={flip ? "Show the term" : "Show the answer"}>
         <div>
-          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-faint">{flip ? "Answer" : "Question"}</p>
-          <p className="whitespace-pre-wrap text-xl font-semibold">{flip ? c.back : c.front}</p>
+          <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">{flip ? "Answer" : "Term"}</p>
+          <p className="whitespace-pre-wrap text-lg font-semibold sm:text-xl">{flip ? c.back : c.front}</p>
+          {!flip && <p className="mt-3 text-[10px] uppercase tracking-[0.18em] text-faint">Tap to reveal</p>}
         </div>
       </button>
       <div className="mt-4 flex items-center justify-center gap-2">
-        <button className="btn" onClick={() => { setI(i - 1); setFlip(false); }} disabled={i === 0}><ChevronLeft size={15} />Previous</button>
-        <button className="btn" onClick={() => setFlip(!flip)}><RotateCcw size={15} />Flip</button>
-        <button className="btn" onClick={() => { setI(i + 1); setFlip(false); }} disabled={i === cards.length - 1}>Next card<ArrowRight size={15} /></button>
+        <button className="btn h-8 w-8 rounded-full p-0" onClick={() => move(-1)} disabled={i === 0} aria-label="Previous card"><ChevronLeft size={15} /></button>
+        <span className="num text-xs text-muted" aria-live="polite">{i + 1} / {cards.length}</span>
+        <button className="btn h-8 w-8 rounded-full p-0" onClick={() => move(1)} disabled={i === cards.length - 1} aria-label="Next card"><ChevronRight size={15} /></button>
+        <button className="btn-ghost h-8 px-2 text-xs" onClick={() => setFlip(!flip)}><RotateCcw size={13} />Flip</button>
       </div>
+      <p className="mt-2 text-center text-[11px] text-faint">Practice only: flashcards don't block your progress. Arrow keys move, space flips.</p>
     </div>
   );
 }
 
 interface QuizResult {
-  score: number; total: number; passed: boolean;
+  score: number; total: number; passed: boolean; pass_pct?: number; best_pct?: number | null; ever_passed?: boolean;
   results: { id: string; correct: boolean | null; correct_index?: number | null; model_answer?: string | null; explanation?: string | null }[];
 }
 
+/** Knowledge check (LE-5.1 to 5.6): graded on the server, retakes keep the best score. */
 function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; questions: Question[]; passPct: number; preview: boolean }) {
   const qc = useQueryClient();
   const [answers, setAnswers] = useState<Record<string, number | string>>({});
@@ -217,6 +303,7 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const byId = new Map(result?.results.map((r) => [r.id, r]) ?? []);
+  const choiceCount = questions.filter((q) => q.kind === "choice").length;
   const unanswered = questions.filter((q) => q.kind === "choice" && answers[q.id] === undefined).length;
 
   const submit = async () => {
@@ -225,39 +312,48 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
     setBusy(false);
     if (error) { setErr(errText(error)); return; }
     setResult(data as QuizResult);
+    window.scrollTo({ top: 0, behavior: "smooth" });
     // A pass opens the next module straight away.
     await qc.invalidateQueries({ queryKey: ["my-attempts"] });
   };
 
+  const pctOf = (r: QuizResult) => (r.total ? Math.round((r.score * 100) / r.total) : 100);
+
   return (
     <div>
-      <h1 className="mb-1 text-3xl font-extrabold">Quiz</h1>
-      <p className="mb-6 text-sm text-faint">{questions.length} question{questions.length === 1 ? "" : "s"} · pass mark {passPct}%{preview ? " · your answers in preview are recorded as a test attempt" : ""}</p>
+      <p className="mb-4 text-xs text-muted">
+        Answer all {choiceCount} question{choiceCount === 1 ? "" : "s"} · Pass mark {passPct}%{preview ? " · in preview, your answers count as a test attempt" : ""}
+      </p>
       {result && (
-        <div className={`mb-6 rounded-xl px-4 py-3 ${result.passed ? "bg-good/15 text-good" : "bg-warn/15 text-warn"}`}>
-          <p className="font-bold">{result.total ? `${result.score} of ${result.total} right` : "Answers saved"}{result.total ? (result.passed ? " · passed" : " · not yet") : ""}</p>
-          {!result.passed && <p className="text-sm">Go over the ones marked below, then try again.</p>}
+        <div role="status" className={`mb-5 rounded-xl px-4 py-3 ${result.passed ? "bg-good/15 text-good" : "bg-warn/15 text-warn"}`}>
+          <p className="font-bold">{result.total ? `${result.score} of ${result.total} right · ${pctOf(result)}%` : "Answers saved"}{result.total ? (result.passed ? " · Passed" : " · Not passed yet") : ""}</p>
+          <p className="text-sm">
+            {result.passed ? "The next module is open." : "Go over the right answers below, then try again."}
+            {result.best_pct != null ? ` Your best score: ${result.best_pct}%.` : ""}
+            {!result.passed && result.ever_passed ? " You've already passed this check, so nothing is lost." : ""}
+          </p>
         </div>
       )}
-      <ol className="space-y-6">
+      <ol className="space-y-3">
         {questions.map((q, qi) => {
           const r = byId.get(q.id);
           return (
             <li key={q.id} className="card p-4">
-              <p className="mb-3 font-semibold">{qi + 1}. {q.prompt}</p>
+              <p className="mb-3 font-semibold"><span className="num mr-1 text-accent-soft">{qi + 1}.</span>{q.prompt}</p>
               {q.kind === "choice" ? (
-                <div className="space-y-2">
+                <div className="space-y-2" role="radiogroup" aria-label={`Question ${qi + 1}`}>
                   {q.choices.map((c, ci) => {
                     const chosen = answers[q.id] === ci;
                     const isRight = r && r.correct_index === ci;
                     const isWrongPick = r && chosen && !r.correct;
                     return (
                       <label key={ci} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors
-                        ${isRight ? "border-good bg-good/10" : isWrongPick ? "border-accent bg-accent/10" : chosen ? "border-accent" : "border-border hover:bg-surface-2"}`}>
+                        ${isRight ? "border-good bg-good/10" : isWrongPick ? "border-accent bg-accent/10" : chosen ? "border-accent bg-accent-bg" : "border-border bg-surface-2 hover:border-accent/50"}`}>
                         <input type="radio" name={q.id} className="accent-[rgb(var(--c-accent))]" checked={chosen} disabled={!!result}
                           onChange={() => setAnswers({ ...answers, [q.id]: ci })} />
                         <span className="flex-1">{c}</span>
-                        {isRight && <Check size={15} className="text-good" />}
+                        {isRight && <span className="flex items-center gap-1 text-xs font-semibold text-good"><Check size={14} />Right answer</span>}
+                        {isWrongPick && <span className="text-xs font-semibold text-accent-soft">Your answer</span>}
                       </label>
                     );
                   })}
@@ -267,18 +363,18 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
                   value={(answers[q.id] as string) ?? ""} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
               )}
               {r?.model_answer && <p className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-sm"><span className="font-semibold">A strong answer: </span>{r.model_answer}</p>}
-              {r?.explanation && <p className="mt-2 text-sm text-muted">{r.explanation}</p>}
+              {r?.explanation && <p className="mt-2 text-sm text-muted"><span className="font-semibold text-text">Why: </span>{r.explanation}</p>}
             </li>
           );
         })}
       </ol>
       {err && <p className="mt-3 text-sm text-accent-soft">{err}</p>}
-      <div className="mt-5">
+      <div className="mt-4">
         {result ? (
-          <button className="btn" onClick={() => { setResult(null); setAnswers({}); }}><RotateCcw size={15} />Try again</button>
+          <button className="btn" onClick={() => { setResult(null); setAnswers({}); window.scrollTo({ top: 0 }); }}><RotateCcw size={15} />Retake the check</button>
         ) : (
           <button className="btn-primary" onClick={submit} disabled={busy || unanswered > 0}>
-            {busy ? "Checking…" : unanswered ? `Answer ${unanswered} more` : "Check my answers"}
+            {busy ? "Checking…" : unanswered ? `Answer ${unanswered} more to submit` : "Submit answers"}
           </button>
         )}
       </div>
@@ -286,47 +382,39 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
   );
 }
 
-/** End of a course: a short review (Abder's Reviews page reads these). */
-function CourseDone({ courseId, title, preview, onBack }: { courseId: string; title: string; preview: boolean; onBack: () => void }) {
-  const [rating, setRating] = useState(0);
-  const [comment, setComment] = useState("");
+/** End of a course: the rating prompt when reviews are on (LE-3.6), then on to the next course. */
+function CourseDone({ pathId, courseId, title, preview, onBack }: { pathId?: string; courseId: string; title: string; preview: boolean; onBack: () => void }) {
+  const L = useLearning();
+  const settings = useSettings();
+  const mine = useMyReviews();
   const [sent, setSent] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  const send = async () => {
-    setErr(null);
-    const { data: u } = await supabase.auth.getUser();
-    const { error } = await supabase.from("acad_reviews").upsert(
-      { user_id: u.user?.id, course_id: courseId, rating, comment: comment.trim() || null },
-      { onConflict: "user_id,course_id" },
-    );
-    if (error) setErr(errText(error)); else setSent(true);
-  };
+  const ps = L.pathFor(courseId, pathId);
+  const cs = ps?.courses.find((c) => c.course.id === courseId);
+  const i = ps?.courses.findIndex((c) => c.course.id === courseId) ?? -1;
+  const nextCourse = ps && i >= 0 ? ps.courses[i + 1] : undefined;
+  const complete = preview || !!cs?.complete;
+  const reviewed = mine.data?.some((r) => r.course_id === courseId);
+  const askRating = !preview && complete && settings.data?.reviews_enabled !== false && !reviewed && !sent;
 
   return (
-    <div className="card p-6 text-center">
-      <CheckCircle2 size={36} className="mx-auto mb-3 text-good" />
-      <h1 className="text-2xl font-extrabold">You finished {title}</h1>
+    <div className="card mx-auto max-w-md p-6 text-center">
+      {complete ? <CheckCircle2 size={36} className="mx-auto mb-3 text-good" /> : <ListChecks size={34} className="mx-auto mb-3 text-warn" />}
+      <h1 className="text-2xl font-extrabold">{complete ? `You finished ${title}` : "Almost there"}</h1>
       {preview ? (
         <p className="mt-2 text-muted">That's the end of the preview.</p>
+      ) : !complete ? (
+        <p className="mt-2 text-sm text-muted">
+          {cs ? `${cs.lessons - cs.lessonsDone} lesson(s) and ${cs.checks - cs.checksPassed} knowledge check(s) still to do.` : "Some lessons or checks are still to do."} Open Contents to see which.
+        </p>
+      ) : askRating ? (
+        <div className="mt-5"><RateCourse courseId={courseId} onDone={() => setSent(true)} /></div>
       ) : sent ? (
-        <p className="mt-2 text-muted">Thanks for the feedback.</p>
-      ) : (
-        <div className="mx-auto mt-5 max-w-sm text-left">
-          <p className="label">How was this course?</p>
-          <div className="mb-3 flex gap-1">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} onClick={() => setRating(n)} aria-label={`${n} star${n > 1 ? "s" : ""}`}>
-                <Star size={26} className={n <= rating ? "fill-warn text-warn" : "text-faint"} />
-              </button>
-            ))}
-          </div>
-          <textarea className="textarea" rows={3} placeholder="Anything to improve? (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
-          {err && <p className="mt-2 text-sm text-accent-soft">{err}</p>}
-          <button className="btn-primary mt-3 w-full" disabled={!rating} onClick={send}>Send feedback</button>
-        </div>
-      )}
-      <button className="btn mt-5" onClick={onBack}>{preview ? "Back to the editor" : "Back to my learning"}</button>
+        <p className="mt-2 text-muted">Thanks for rating it.</p>
+      ) : null}
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        {!preview && complete && nextCourse && ps && <Link to={learnUrl(ps.path.id, nextCourse.course.id)} className="btn-primary">Next: {nextCourse.course.title}<ArrowRight size={14} /></Link>}
+        <button className="btn" onClick={onBack}>{preview ? "Back to the editor" : "Back to the path"}</button>
+      </div>
     </div>
   );
 }

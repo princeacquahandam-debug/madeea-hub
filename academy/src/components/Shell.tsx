@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { HUB_URL } from "@/lib/supabase";
-import { pct, useAssignedPathIds, useCourses, useLessonIndex, useMyProgress, usePathCourses, usePaths } from "@/lib/api";
+import { useLearning } from "@/lib/progress";
 import { watchSystemTheme } from "@/lib/theme";
 
 /** The MADE/EA ACADEMY wordmark from Abder's designs. */
@@ -43,32 +43,21 @@ const linkCls = ({ isActive }: { isActive: boolean }) =>
 
 /** Learner sidebar: Overview, each assigned learning path with its progress, Certificates, Profile. */
 function LearnerNav({ onPick }: { onPick: () => void }) {
-  const { isStaff } = useAuth();
-  const assigned = useAssignedPathIds(isStaff);
-  const paths = usePaths();
-  const pcs = usePathCourses();
-  const courses = useCourses();
-  const idx = useLessonIndex();
-  const prog = useMyProgress();
-  const mine = (paths.data ?? []).filter((p) => p.status === "published" && (!isStaff || assigned.data?.has(p.id)));
-  const pctOf = (pathId: string) => {
-    const ls = (pcs.data ?? []).filter((pc) => pc.path_id === pathId)
-      .flatMap((pc) => ((courses.data ?? []).some((c) => c.id === pc.course_id && c.status === "published") ? idx.data?.get(pc.course_id) ?? [] : []));
-    return pct(ls.filter((l) => prog.data?.has(l)).length, ls.length);
-  };
+  const L = useLearning();
+  // LE-1.7: My Learning paths with their progress.
   return (
     <>
       <NavLink to="/" end className={linkCls} onClick={onPick}><LayoutDashboard size={16} />Overview</NavLink>
       <p className="eyebrow mb-1 mt-5 px-2.5">Learning paths</p>
-      {mine.length === 0 && <p className="px-2.5 text-xs text-faint">None assigned yet</p>}
-      {mine.map((p) => (
-        <NavLink key={p.id} to={`/paths/${p.id}`} className={linkCls} onClick={onPick}>
-          <RouteIcon size={16} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{p.title}</span>
-          <span className="num text-[11px] text-faint">{pctOf(p.id)}%</span>
+      {!L.loading && L.paths.length === 0 && <p className="px-2.5 text-xs text-faint">None assigned yet</p>}
+      {L.paths.map((s) => (
+        <NavLink key={s.path.id} to={`/paths/${s.path.id}`} className={linkCls} onClick={onPick} title={s.path.title}>
+          <RouteIcon size={16} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{s.path.title}</span>
+          <span className="num text-[11px] text-faint">{s.pct}%</span>
         </NavLink>
       ))}
       <p className="eyebrow mb-1 mt-5 px-2.5">Achievements</p>
-      <NavLink to="/certificates" className={linkCls} onClick={onPick}><Award size={16} />Certificates</NavLink>
+      <NavLink to="/certificates" className={linkCls} onClick={onPick}><Award size={16} /><span className="flex-1">Certificates</span>{L.certs.length > 0 && <span className="num text-[11px] text-faint">{L.certs.length}</span>}</NavLink>
       <p className="eyebrow mb-1 mt-5 px-2.5">Account</p>
       <NavLink to="/profile" className={linkCls} onClick={onPick}><User size={16} />Profile</NavLink>
     </>
@@ -169,7 +158,8 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="min-w-0 flex-1">
         <header className="no-print sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
           <div className="flex h-14 items-center gap-2 px-4 lg:px-6">
-            <button className="btn-ghost lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu"><Menu size={18} /></button>
+            {/* Learners get the bottom bar on phones; Studio keeps the menu. */}
+            {inStudio && <button className="btn-ghost lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu"><Menu size={18} /></button>}
             <Link to={inStudio ? "/studio" : "/"} className="lg:hidden"><Wordmark /></Link>
             <div className="flex-1" />
             {isStaff && (
@@ -182,9 +172,29 @@ export function Shell({ children }: { children: ReactNode }) {
             <AccountMenu />
           </div>
         </header>
-        <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">{children}</main>
+        <main className={`mx-auto max-w-6xl px-4 py-6 lg:px-8 ${inStudio ? "" : "pb-24 lg:pb-6"}`}>{children}</main>
       </div>
+      {!inStudio && <BottomNav />}
     </div>
+  );
+}
+
+/** Phone navigation from the design: Home, Path, Certs, Profile. */
+function BottomNav() {
+  const L = useLearning();
+  const current = L.nextUp()?.path.id ?? L.paths.find((s) => s.status === "in_progress")?.path.id ?? L.paths[0]?.path.id;
+  const { pathname } = useLocation();
+  const item = (active: boolean) =>
+    `flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-semibold ${active ? "bg-accent-bg text-accent-soft" : "text-muted"}`;
+  return (
+    <nav aria-label="Learner" className="no-print fixed inset-x-0 bottom-0 z-30 flex gap-1 border-t border-border bg-surface/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden">
+      <Link to="/" className={item(pathname === "/")}><LayoutDashboard size={18} />Home</Link>
+      <Link to={current ? `/paths/${current}` : "/"} className={item(pathname.startsWith("/paths"))}><RouteIcon size={18} />Path</Link>
+      <Link to="/certificates" className={item(pathname.startsWith("/certificate"))}>
+        <span className="relative"><Award size={18} />{L.certs.length > 0 && <span className="absolute -right-2 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent px-0.5 text-[8px] text-on-accent">{L.certs.length}</span>}</span>Certs
+      </Link>
+      <Link to="/profile" className={item(pathname === "/profile")}><User size={18} />Profile</Link>
+    </nav>
   );
 }
 

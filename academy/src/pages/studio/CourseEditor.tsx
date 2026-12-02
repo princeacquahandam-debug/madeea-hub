@@ -266,11 +266,9 @@ export default function CourseEditor() {
 
                   <div>
                     <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <h3 className="flex items-center gap-2 font-bold"><ListChecks size={16} />Quiz</h3>
-                      <span className="text-xs text-faint">Pass mark</span>
-                      <input type="number" min={1} max={100} className="input !h-8 !w-20" value={m.pass_pct}
-                        onChange={(e) => setModule(mi, { pass_pct: Math.min(100, Math.max(1, Number(e.target.value) || 70)) })} />
-                      <span className="text-xs text-faint">%</span>
+                      <h3 className="flex items-center gap-2 font-bold"><ListChecks size={16} />Knowledge check</h3>
+                      {/* Learner PRD LE-5.3: one pass mark for every check, set in Settings. */}
+                      <span className="text-xs text-faint">Pass mark is set for every check in Settings → Learners.</span>
                     </div>
                     <QuestionList items={m.questions} onChange={(qs) => setModule(mi, { questions: qs })} />
                   </div>

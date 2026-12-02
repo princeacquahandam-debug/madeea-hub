@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
+import { useMyProfile } from "@/lib/api";
+import { getThemeChoice, setThemeChoice } from "@/lib/theme";
 import { Loading, Shell } from "@/components/Shell";
 import Sso from "@/pages/Sso";
 import { AcceptInvite, Forgot, LAND_FLAG, Login, SetPassword, SignOutPage, Verify } from "@/pages/Public";
@@ -36,10 +38,20 @@ function useLanding() {
   }, [me?.role, isStaff, pathname, nav]);
 }
 
+/** LE-9.2: the theme chosen in Profile is saved to the account and follows the person to every device. */
+function useAccountTheme(enabled: boolean) {
+  const profile = useMyProfile(enabled);
+  const theme = profile.data?.theme;
+  useEffect(() => {
+    if (theme && theme !== getThemeChoice()) setThemeChoice(theme);
+  }, [theme]);
+}
+
 export default function App() {
   const { session, me, loading, signOut, notice } = useAuth();
   const { pathname } = useLocation();
   useLanding();
+  useAccountTheme(!!session && !!me?.role);
 
   // Public screens (Abder's PRD 1): open to anyone, signed in or not.
   if (pathname === "/sso") return <Sso />;
@@ -73,7 +85,9 @@ export default function App() {
   return (
     <Routes>
       {/* Focus mode: no site chrome around the content. */}
+      <Route path="/learn/:pathId/:courseId" element={<Player />} />
       <Route path="/learn/:courseId" element={<Player />} />
+      <Route path="/assessment/:pathId" element={<Exam />} />
       <Route path="/exam/:pathId" element={<Exam />} />
       <Route path="/studio/courses/:courseId/preview" element={<StaffOnly><Player preview /></StaffOnly>} />
       <Route path="*" element={
@@ -82,6 +96,7 @@ export default function App() {
             <Route path="/" element={<Home />} />
             <Route path="/paths/:id" element={<PathPage />} />
             <Route path="/certificates" element={<CertificateList />} />
+            <Route path="/certificates/:code" element={<CertificateView />} />
             <Route path="/certificate/:code" element={<CertificateView />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/studio" element={<StaffOnly><StudioOverview /></StaffOnly>} />
