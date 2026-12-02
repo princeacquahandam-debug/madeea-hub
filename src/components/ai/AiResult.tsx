@@ -12,7 +12,8 @@ import { cn } from "@/lib/utils";
  * cost" deck, 6 Nov 2026, slide 4). The third, "fill in place", writes into the
  * page's own form with the .ai-filled highlight.
  *
- *   AiCard   summaries, plans and checks: a card at the top of the page;
+ *   AiCard   summaries, plans and checks: a pop-up in the middle of the page
+ *            (since 1 Dec 2026: nothing is pushed into the page);
  *            nothing in your data changes.
  *   AiPanel  batches of changes or drafts: a side panel, a checkbox per item,
  *            nothing changes until Apply / Send / Create.
@@ -55,11 +56,42 @@ function continueInChat(chat: string, onClose: () => void) {
   useMadeline.getState().ask(chat, { send: true });
 }
 
-export function AiCard({ title, source, at, loading, error, summary, empty, onClose, onRefresh, chat, children, footer }: Common) {
+/**
+ * A pop-up in the middle of the page, over a dimmed backdrop (1 Dec 2026 call
+ * with Abder: "don't inject anything in the page"). An answer used to be a card
+ * pushed in at the top, which moved the board or the page down and grew with
+ * the data. Now nothing on the page moves. A click on the backdrop or Escape
+ * closes it, except while it is still working.
+ */
+export function AiModalFrame({ label, onClose, busy, wide, children }: { label: string; onClose: () => void; busy?: boolean; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
-  useOutsideClose(ref, onClose, !loading);
+  useOutsideClose(ref, onClose, !busy);
+  useEffect(() => {
+    if (busy) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, busy]);
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/45 px-3 py-[8vh] backdrop-blur-[1px]">
+      <section
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className={cn("card w-full p-4 shadow-2xl", wide ? "max-w-3xl" : "max-w-2xl")}
+        style={{ animation: "fadeUp 0.2s cubic-bezier(0.22,1,0.36,1)" }}
+      >
+        {children}
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
+export function AiCard({ title, source, at, loading, error, summary, empty, onClose, onRefresh, chat, children, footer }: Common) {
   return (
-    <section ref={ref} className="card mb-4 p-4" aria-label={title}>
+    <AiModalFrame label={title} onClose={onClose} busy={loading}>
       <div className="mb-2 flex items-start gap-2">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--nav-active-bg)] text-accent"><Sparkles size={14} /></span>
         <div className="min-w-0 flex-1">
@@ -88,7 +120,7 @@ export function AiCard({ title, source, at, loading, error, summary, empty, onCl
           )}
         </>
       )}
-    </section>
+    </AiModalFrame>
   );
 }
 

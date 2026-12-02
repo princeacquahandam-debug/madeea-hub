@@ -425,7 +425,11 @@ function ago(iso: string): string {
 
 const columnLabel = (key: string | null | undefined) => (key ? COLUMNS.find((c) => c.key === key)?.label ?? key : "?");
 
-const VERB_TEXT: Record<string, (a: TaskActivity) => string> = {
+type NameOf = (id: string | null) => string;
+const names = (ids: string | null, nameOf: NameOf) =>
+  (ids ? ids.split(",").filter(Boolean) : []).map((id) => nameOf(id)).join(", ");
+
+const VERB_TEXT: Record<string, (a: TaskActivity, nameOf: NameOf) => string> = {
   created: () => "created this task",
   status: (a) => `moved it from ${columnLabel(a.from_value)} to ${columnLabel(a.to_value)}`,
   priority: (a) => `changed priority to ${a.to_value ?? "?"}`,
@@ -433,7 +437,54 @@ const VERB_TEXT: Record<string, (a: TaskActivity) => string> = {
   blocked: (a) => (a.to_value ? `flagged it blocked: ${a.to_value}` : "flagged it blocked"),
   unblocked: () => "unblocked it",
   commented: () => "commented",
+  // 0030 / 0110
+  approved: () => "approved it",
+  returned: (a) => (a.to_value ? `sent it back: ${a.to_value}` : "sent it back"),
+  // 0115
+  assigned: (a, n) => (a.to_value ? `assigned it to ${n(a.to_value)}` : "unassigned it"),
+  renamed: (a) => `renamed it to "${a.to_value ?? ""}"`,
+  client: (a) => (a.to_value ? `moved it to client ${a.to_value}` : "removed the client"),
+  start: (a) => (a.to_value ? `set the start date to ${a.to_value.slice(0, 10)}` : "cleared the start date"),
+  estimate: (a) => (a.to_value ? `estimated ${Number(a.to_value)} h` : "cleared the estimate"),
+  support: (a, n) => (a.to_value ? `asked for support from ${names(a.to_value, n)}` : "cleared the support list"),
+  waiting_on: (a, n) => (a.to_value ? `marked it waiting on ${n(a.to_value)}` : "cleared who it's waiting on"),
+  depends_on: (a) => (a.to_value ? `made it depend on "${a.to_value}"` : "removed the dependency"),
+  checklist: (a) => `checklist ${a.from_value ?? "?"} → ${a.to_value ?? "?"} done`,
+  needs_approval: (a) => (a.to_value === "yes" ? "set it to need approval" : "turned off approval"),
+  notes: () => "edited the notes",
 };
+
+/** "2 Dec, 14:05": exact, because the log is a record, not a feed. */
+const stamp = (iso: string) =>
+  new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+const span = (ms: number) => {
+  const m = Math.max(0, Math.round(ms / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h${m % 60 ? ` ${m % 60}m` : ""}`;
+  const d = Math.floor(h / 24);
+  return `${d}d${h % 24 ? ` ${h % 24}h` : ""}`;
+};
+
+/**
+ * Time spent in each stage, from the stage history (0029: a 'created' row then
+ * one 'status' row per move). The stage it's in now counts up to now; Done stops
+ * the clock. Abder, 1 Dec 2026: "how long it takes compared to timelines".
+ */
+function stageTimes(activity: TaskActivity[], now = Date.now()) {
+  const moves = activity
+    .filter((a) => a.verb === "created" || a.verb === "status")
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const out = new Map<string, number>();
+  moves.forEach((a, i) => {
+    const stage = a.to_value ?? "";
+    if (!stage || stage === "done") return;
+    const end = i + 1 < moves.length ? new Date(moves[i + 1].created_at).getTime() : now;
+    out.set(stage, (out.get(stage) ?? 0) + end - new Date(a.created_at).getTime());
+  });
+  return COLUMNS.filter((c) => out.has(c.key)).map((c) => ({ key: c.key, label: c.label, ms: out.get(c.key)! }));
+}
 
 /**
  * The conversation on this task, plus what happened to it.
@@ -441,7 +492,7 @@ const VERB_TEXT: Record<string, (a: TaskActivity) => string> = {
  * One panel rather than two tabs: "Bryan asked a question" and "Bryan moved it
  * to Done" are the same story, and splitting them makes you read it twice.
  */
-function TaskThread({ taskId, hasClient = false }: { taskId: string; hasClient?: boolean }) {
+function TaskThread({ taskId, hasClient = false, estimateHours }: { taskId: string; hasClient?: boolean; estimateHours?: number | null }) {
   const { data: comments = [] } = useTaskComments(taskId);
   const { data: activity = [] } = useTaskActivity(taskId);
   const { data: members = [] } = useWorkspaceMembers();
@@ -465,7 +516,7 @@ function TaskThread({ taskId, hasClient = false }: { taskId: string; hasClient?:
 
   return (
     <div className="border-t border-border pt-3">
-      <p className="eyebrow mb-2">Comments &amp; activity</p>
+      <p className="eyebrow mb-2">Comments</p>
 
       <div className="mb-2 max-h-56 space-y-2 overflow-y-auto pr-1">
         {comments.map((c) => (
@@ -486,16 +537,7 @@ function TaskThread({ taskId, hasClient = false }: { taskId: string; hasClient?:
           </div>
         ))}
 
-        {/* Activity is quieter than conversation on purpose, it is context for
-            the thread, not the point of it. */}
-        {activity.filter((a) => a.verb !== "commented").slice(0, 12).map((a) => (
-          <p key={a.id} className="px-1 text-[11px] text-faint">
-            <span className="text-muted">{a.actor_name ?? nameOf(a.actor_id)}</span>{" "}
-            {(VERB_TEXT[a.verb] ?? (() => a.verb))(a)} · {ago(a.created_at)}
-          </p>
-        ))}
-
-        {comments.length === 0 && activity.length === 0 && (
+        {comments.length === 0 && (
           <p className="px-1 text-xs text-faint">
             Nothing yet. Ask a question here and it stays attached to the work.
           </p>
@@ -520,6 +562,54 @@ function TaskThread({ taskId, hasClient = false }: { taskId: string; hasClient?:
           Visible to client (shows on this task in their portal)
         </label>
       ) : null}
+
+      <ActivityLog activity={activity} nameOf={nameOf} estimateHours={estimateHours} />
+    </div>
+  );
+}
+
+/**
+ * Every change to the task, with its exact time (1 Dec 2026 call: "we need to
+ * keep the activity logs of each task"). Written by database triggers (0029,
+ * 0030, 0110, 0115), so it records what changed, not what the screen said.
+ * Kept quieter than the comments: it is the record, not the conversation.
+ */
+function ActivityLog({ activity, nameOf, estimateHours }: { activity: TaskActivity[]; nameOf: NameOf; estimateHours?: number | null }) {
+  const [open, setOpen] = useState(false);
+  const rows = activity.filter((a) => a.verb !== "commented");
+  const stages = stageTimes(activity);
+  if (!rows.length) return null;
+  return (
+    <div className="mt-3 rounded-lg border border-border px-3 py-2">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between text-left text-xs font-semibold text-muted hover:text-text"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
+        <span>Activity log ({rows.length})</span>
+        <span className="text-faint">{open ? "Hide" : "Show"}</span>
+      </button>
+      {stages.length > 0 && (
+        <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-faint">
+          <span className="text-muted">Time in each stage:</span>
+          {stages.map((s) => <span key={s.key}>{s.label} {span(s.ms)}</span>)}
+          {estimateHours ? <span className="text-muted">· Estimate {estimateHours} h</span> : null}
+        </p>
+      )}
+      {open && (
+        <ol className="mt-2 max-h-56 space-y-1 overflow-y-auto pr-1">
+          {rows.map((a) => (
+            <li key={a.id} className="flex gap-2 text-[11px] text-faint">
+              <span className="w-[86px] shrink-0 tabular-nums">{stamp(a.created_at)}</span>
+              <span className="min-w-0">
+                <span className="text-muted">{a.actor_name ?? nameOf(a.actor_id)}</span>{" "}
+                {(VERB_TEXT[a.verb] ?? (() => a.verb))(a, nameOf)}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }
@@ -530,7 +620,10 @@ const BLANK = {
   notes: "", progress: [] as TaskProgress[], attachments: [] as TaskAttachment[],
   status: "todo" as TaskStatus,
   requiresApproval: false,
+  // 0115, all optional: start date, estimate (hours, as typed), support people, waiting on.
+  start: "", estimate: "", supportIds: [] as string[], waitingOnId: "",
 };
+const DETAILS_BLANK = { start: "", estimate: "", supportIds: [] as string[], waitingOnId: "" };
 const EMPTY_TASKS: Task[] = [];
 
 export default function Tasks() {
@@ -692,7 +785,7 @@ export default function Tasks() {
     try {
       const t0 = performance.now();
       const result = await findStuckWithAi(scoped, { now: new Date(), members });
-      track("ai_result_shown", { action: "find_stuck", output_type: "inline", items_count: result.rows.length, latency_ms: Math.round(performance.now() - t0), used_ai: result.ai });
+      track("ai_result_shown", { action: "find_stuck", output_type: "modal", items_count: result.rows.length, latency_ms: Math.round(performance.now() - t0), used_ai: result.ai });
       setStuckRes(result);
     } finally {
       setFindingStuck(false);
@@ -914,17 +1007,36 @@ export default function Tasks() {
   function startCreate(status: TaskStatus = "todo") { setForm({ ...BLANK, status }); setEditingId(null); setModal(true); }
   function startEdit(t: Task) {
     track("task_opened", { stage: t.status, is_overdue: !!t.due_at && t.status !== "done" && t.due_at.slice(0, 10) < todayIso() });
-    setForm({ title: t.title, priority: t.priority, due: t.due_at ? t.due_at.slice(0, 10) : "", subtasks: t.subtasks ?? [], recurrence: t.recurrence ?? "none", dependsOn: t.depends_on ?? "", clientId: clients.find((c) => c.name === t.client_name)?.id ?? "", assigneeId: t.assignee_id ?? "", blockerNote: t.blocker_note ?? "", clientBlocker: t.client_visible_blocker ?? "", notes: t.notes ?? "", progress: t.progress ?? [], attachments: t.attachments ?? [], status: t.status, requiresApproval: t.requires_approval ?? false });
+    setForm({ title: t.title, priority: t.priority, due: t.due_at ? t.due_at.slice(0, 10) : "", subtasks: t.subtasks ?? [], recurrence: t.recurrence ?? "none", dependsOn: t.depends_on ?? "", clientId: clients.find((c) => c.name === t.client_name)?.id ?? "", assigneeId: t.assignee_id ?? "", blockerNote: t.blocker_note ?? "", clientBlocker: t.client_visible_blocker ?? "", notes: t.notes ?? "", progress: t.progress ?? [], attachments: t.attachments ?? [], status: t.status, requiresApproval: t.requires_approval ?? false,
+      start: t.start_at ? t.start_at.slice(0, 10) : "", estimate: t.estimate_hours ? String(t.estimate_hours) : "", supportIds: t.support_ids ?? [], waitingOnId: t.waiting_on_id ?? "" });
     setEditingId(t.id); setModal(true);
   }
   function fromTemplate(t: TaskTemplate) {
     track("template_used", { template_id: t.name });
-    setForm({ title: t.title, priority: t.priority, due: "", recurrence: "none", dependsOn: "", clientId: "", assigneeId: "", blockerNote: "", clientBlocker: "", notes: "", progress: [], attachments: [], status: "todo", requiresApproval: false, subtasks: t.subtasks.map((l, i) => ({ id: `${Date.now()}-${i}`, label: l, done: false })) });
+    setForm({ title: t.title, priority: t.priority, due: "", recurrence: "none", dependsOn: "", clientId: "", assigneeId: "", blockerNote: "", clientBlocker: "", notes: "", progress: [], attachments: [], status: "todo", requiresApproval: false, ...DETAILS_BLANK, subtasks: t.subtasks.map((l, i) => ({ id: `${Date.now()}-${i}`, label: l, done: false })) });
     setEditingId(null); setTemplates(false); setModal(true);
   }
+  /* Start after due, or an estimate out of range: say so beside the field and
+     hold the save, rather than let the database refuse it. */
+  const estimateNum = form.estimate.trim() ? Number(form.estimate) : null;
+  const detailsError =
+    form.start && form.due && form.start > form.due ? "The start date is after the due date."
+    : estimateNum !== null && !(estimateNum > 0 && estimateNum <= 999) ? "Estimate must be between 0.25 and 999 hours."
+    : null;
+
   function submit() {
-    if (!form.title.trim()) return;
+    if (!form.title.trim() || detailsError) return;
+    /* 0115's fields go only when they hold something, or held something
+       before: a save that never touches them keeps working on a database
+       where 0115 has not been run yet. */
+    const before = editingId ? tasks.find((t) => t.id === editingId) : undefined;
+    const details: { start_at?: string | null; estimate_hours?: number | null; support_ids?: string[]; waiting_on_id?: string | null } = {};
+    if (form.start || before?.start_at) details.start_at = form.start || null;
+    if (estimateNum !== null || before?.estimate_hours) details.estimate_hours = estimateNum;
+    if (form.supportIds.length || before?.support_ids?.length) details.support_ids = form.supportIds;
+    if (form.waitingOnId || before?.waiting_on_id) details.waiting_on_id = form.waitingOnId || null;
     const payload = {
+      ...details,
       title: form.title.trim(), priority: form.priority, due_at: form.due || null,
       subtasks: form.subtasks.filter((s) => s.label.trim()), recurrence: form.recurrence, depends_on: form.dependsOn || null,
       client_id: form.clientId || null,
@@ -1192,6 +1304,20 @@ export default function Tasks() {
             </div>
           </div>
 
+          {/* The timeline (1 Dec 2026 call): when the work starts and how long
+              it should take, to compare with the time it really spends in each
+              stage (Activity log). Optional. */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label" htmlFor="task-start">Start date (optional)</label>
+              <input id="task-start" type="date" className="input" value={form.start} max={form.due || undefined} onChange={(e) => setForm((f) => ({ ...f, start: e.target.value }))} />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="task-estimate">Estimate, hours (optional)</label>
+              <input id="task-estimate" type="number" inputMode="decimal" min={0.25} max={999} step={0.25} className="input" placeholder="e.g. 2" value={form.estimate} onChange={(e) => setForm((f) => ({ ...f, estimate: e.target.value }))} />
+            </div>
+          </div>
+
           <div>
             <label className="field-label">Checklist</label>
             <div className="space-y-1.5">
@@ -1214,7 +1340,7 @@ export default function Tasks() {
               </select>
             </div>
             <div>
-              <label className="field-label">Waiting on task</label>
+              <label className="field-label">Depends on task</label>
               <select className="input" value={form.dependsOn} onChange={(e) => setForm((f) => ({ ...f, dependsOn: e.target.value }))}>
                 <option value="">None</option>
                 {tasks.filter((t) => t.id !== editingId).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
@@ -1311,7 +1437,7 @@ export default function Tasks() {
               </select>
             </div>
             <div>
-              <label className="field-label">Assignee</label>
+              <label className="field-label">Assignee (responsible)</label>
               <select className="input" value={form.assigneeId} onChange={(e) => setForm((f) => ({ ...f, assigneeId: e.target.value }))}>
                 <option value="">Unassigned</option>
                 {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}{m.is_me ? " (you)" : ""}</option>)}
@@ -1319,7 +1445,44 @@ export default function Tasks() {
             </div>
           </div>
 
-          <button className="btn-primary w-full" onClick={submit} disabled={!form.title.trim() || saving}>
+          {/* Who else is involved (1 Dec 2026 call), for the Delegation Coach and
+              reports: whose help it needs, and who is holding it up right now. */}
+          <div>
+            <span className="field-label">Support needed from (optional)</span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Support needed from">
+              {members.filter((m) => m.user_id !== form.assigneeId).map((m) => {
+                const on = form.supportIds.includes(m.user_id);
+                const full = !on && form.supportIds.length >= 10;
+                return (
+                  <button
+                    key={m.user_id}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={full}
+                    onClick={() => setForm((f) => ({ ...f, supportIds: on ? f.supportIds.filter((x) => x !== m.user_id) : [...f.supportIds, m.user_id] }))}
+                    className={cn(
+                      "flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors disabled:opacity-40",
+                      on ? "border-accent bg-accent/15 text-accent-soft" : "border-border text-muted hover:text-text",
+                    )}
+                  >
+                    {on && <Check size={12} />} {m.name}{m.is_me ? " (you)" : ""}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="task-waiting-on">Waiting on (optional)</label>
+            <select id="task-waiting-on" className="input" value={form.waitingOnId} onChange={(e) => setForm((f) => ({ ...f, waitingOnId: e.target.value }))}>
+              <option value="">Nobody</option>
+              {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}{m.is_me ? " (you)" : ""}</option>)}
+            </select>
+            <p className="mt-1 text-[11px] text-faint">The person holding it up right now. Use "What's blocking this?" above for the reason.</p>
+          </div>
+
+          {detailsError && <p role="alert" className="text-xs text-red-500">{detailsError}</p>}
+
+          <button className="btn-primary w-full" onClick={submit} disabled={!form.title.trim() || saving || !!detailsError}>
             {saving ? "Saving…" : editingId ? "Save changes" : "Add Task"}
           </button>
 
@@ -1373,7 +1536,7 @@ export default function Tasks() {
 
           {/* Only on a task that exists. There is nothing to comment on, and no
               id to hang a comment from, until it has been created. */}
-          {editingId && <TaskThread taskId={editingId} hasClient={!!tasks.find((t) => t.id === editingId)?.client_id} />}
+          {editingId && <TaskThread taskId={editingId} hasClient={!!tasks.find((t) => t.id === editingId)?.client_id} estimateHours={tasks.find((t) => t.id === editingId)?.estimate_hours} />}
         </div>
       </Modal>
 

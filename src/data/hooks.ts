@@ -62,6 +62,11 @@ const mapTask = (r: TaskRow): Task => ({
   return_reason: (r as { return_reason?: string | null }).return_reason ?? null,
   approved_by: (r as { approved_by?: string | null }).approved_by ?? null,
   approved_at: (r as { approved_at?: string | null }).approved_at ?? null,
+  // Migration 0115. Defaulted, so the board works before it is applied.
+  start_at: (r as { start_at?: string | null }).start_at ?? null,
+  estimate_hours: (r as { estimate_hours?: number | string | null }).estimate_hours != null ? Number((r as { estimate_hours?: number | string }).estimate_hours) : null,
+  support_ids: Array.isArray((r as { support_ids?: string[] }).support_ids) ? (r as { support_ids: string[] }).support_ids : [],
+  waiting_on_id: (r as { waiting_on_id?: string | null }).waiting_on_id ?? null,
   // Migration 0026. Defaulted, so the app works before the migration is run.
   notes: (r as { notes?: string | null }).notes ?? null,
   progress: Array.isArray(r.progress) ? r.progress : [],
@@ -247,7 +252,16 @@ export function useTaskMutations() {
     status?: TaskStatus;
     /** Migration 0030. The DB refuses `done` while this is set and unapproved. */
     requires_approval?: boolean;
+    /* Migration 0115. Sent only when given, so saving still works on a
+       database where 0115 has not been run yet. */
+    start_at?: string | null;
+    estimate_hours?: number | null;
+    support_ids?: string[];
+    waiting_on_id?: string | null;
   };
+  const DETAIL_KEYS = ["start_at", "estimate_hours", "support_ids", "waiting_on_id"] as const;
+  const detailsOf = (input: Partial<TaskInput>) =>
+    Object.fromEntries(DETAIL_KEYS.filter((k) => input[k] !== undefined).map((k) => [k, input[k]]));
   const create = useMutation({
     mutationFn: async (input: TaskInput) => {
       if (!supabase) {
@@ -277,6 +291,7 @@ export function useTaskMutations() {
           progress: input.progress ?? [],
           attachments: input.attachments ?? [],
           completed_at: null,
+          ...(detailsOf(input) as Partial<Task>),
         });
         return { id };
       }
@@ -292,6 +307,7 @@ export function useTaskMutations() {
         progress: input.progress ?? [],
         attachments: input.attachments ?? [],
         requires_approval: input.requires_approval ?? false,
+        ...detailsOf(input),
       }).select("id").single();
       if (error) throw error;
       return { id: data.id as string };

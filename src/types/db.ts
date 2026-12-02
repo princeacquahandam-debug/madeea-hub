@@ -94,6 +94,15 @@ export interface Task {
   requires_approval?: boolean;
   /** Asked for by the client from their portal (0074). */
   requested_by_client?: boolean;
+  /**
+   * Optional details (0115, 1 Dec 2026 call with Abder): when the work starts
+   * (due_at is when it ends), how long it should take, whose help is needed,
+   * and who is holding it up. They feed the Delegation Coach and task reports.
+   */
+  start_at?: string | null;
+  estimate_hours?: number | null;
+  support_ids?: string[];
+  waiting_on_id?: string | null;
   /** Sent back by an approver (0110): when, by whom, and why. Cleared on approval. */
   returned_at?: string | null;
   returned_by?: string | null;
@@ -142,6 +151,8 @@ export interface TaskActivity {
   id: string;
   task_id: string;
   actor_id: string | null;
+  /** 0029: created, status, priority, due, blocked, unblocked, commented. 0030/0110: approved, returned.
+   *  0115: assigned, renamed, client, start, estimate, support, waiting_on, depends_on, checklist, needs_approval, notes. */
   verb: "created" | "status" | "priority" | "due" | "blocked" | "unblocked" | "commented" | string;
   from_value: string | null;
   to_value: string | null;

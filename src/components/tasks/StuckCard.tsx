@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, ArrowRight, CalendarDays, Check, MessageSquare, X } from "lucide-react";
 import { APPROVAL_DAYS, STALE_DAYS, nextWorkingDay, type StuckRow } from "@/lib/taskInsights";
-import { useOutsideClose } from "@/hooks/useOutsideClose";
+import { AiModalFrame } from "@/components/ai/AiResult";
 
 /** When the rules (not the AI) found the task, the next step follows from its action. */
 const FALLBACK_NEXT: Record<StuckRow["action"], string> = {
@@ -11,7 +11,7 @@ const FALLBACK_NEXT: Record<StuckRow["action"], string> = {
 };
 
 /**
- * "Find stuck tasks" (Abder's spec, 14 Oct 2026): an inline card above the
+ * "Find stuck tasks" (Abder's spec, 14 Oct 2026): a pop-up over the
  * board, with the stuck cards outlined on the board itself (Tasks.tsx). One row
  * per task: title · why it's stuck · days stuck · one action. Five at most,
  * then "Show N more". The source line states the thresholds used.
@@ -41,12 +41,10 @@ export function StuckCard({
   const [nudged, setNudged] = useState<Set<string>>(new Set());
   const shown = all ? rows : rows.slice(0, SHOWN);
   const actionBtn = "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold transition-colors hover:bg-[var(--chip-bg)]";
-  // A click anywhere else closes it (6 Nov 2026 call).
-  const ref = useRef<HTMLElement>(null);
-  useOutsideClose(ref, onClose);
-
+  /* A pop-up over the board, not a card pushed in above it (1 Dec 2026 call:
+     it moved the whole board down). A click outside or Escape closes it. */
   return (
-    <section ref={ref} className="card mb-4 p-4" aria-label="Stuck tasks">
+    <AiModalFrame label="Stuck tasks" onClose={onClose}>
       <div className="mb-2 flex items-start gap-2">
         <AlertTriangle size={16} className="mt-0.5 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
@@ -97,6 +95,6 @@ export function StuckCard({
           {all ? "Show fewer" : `Show ${rows.length - SHOWN} more`}
         </button>
       )}
-    </section>
+    </AiModalFrame>
   );
 }
