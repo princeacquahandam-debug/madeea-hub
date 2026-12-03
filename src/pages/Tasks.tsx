@@ -16,7 +16,7 @@ import { ClientScopeBanner } from "@/components/ClientSwitcher";
 import { SkeletonCard } from "@/components/Skeleton";
 import { atLeast, useTasks, useTaskMutations, useClients, useTaskComments, useTaskActivity, useCommentMutations, useCommentCounts, useMyRole, useSaved, useSavedMutations } from "@/data/hooks";
 import { AssigneePicker, AssigneeAvatar } from "@/components/Assignee";
-import { useWorkspaceMembers } from "@/data/hooks";
+import { memberPickerLabels, useWorkspaceMembers } from "@/data/hooks";
 import { TASK_TEMPLATES, type TaskTemplate } from "@/lib/taskTemplates";
 import { cn } from "@/lib/utils";
 import { useMadelineContext } from "@/hooks/useMadeline";
@@ -229,7 +229,7 @@ function CardBody({ task, blocked, onDelete, onEdit, onComplete, onSave, onToggl
         {/* Waiting on a dependency (derived from depends_on). */}
         {blocked && <span className="pill bg-amber-500/15 text-amber-400"><Lock size={10} /> Waiting on task</span>}
         {/* Someone said this is blocked and why. Feeds their EOD report. */}
-        {task.blocked && (
+        {task.blocked && task.status !== "done" && (
           <span className="pill bg-red-500/15 text-red-400" title={task.blocker_note ?? undefined}>
             <Lock size={10} /> {task.blocker_note?.trim() ? task.blocker_note : "Blocked"}
           </span>
@@ -261,6 +261,8 @@ function SortableCard({ task, blocked, onDelete, onEdit, onComplete, onSave, onT
     // client activity timeline.
     <div ref={setNodeRef} data-task-id={task.id} style={{ transform: CSS.Transform.toString(transform), transition }} {...attributes} {...listeners}
       onClick={() => ai?.onCardClick(task)}
+      // Double-click opens the task (3 Dec); a single click still selects it for Madeline.
+      onDoubleClick={(e) => { e.stopPropagation(); onEdit(); }}
       className={cn(
         "group touch-none cursor-grab rounded-lg active:cursor-grabbing",
         isDragging && "opacity-40",
@@ -633,6 +635,7 @@ export default function Tasks() {
   const { data: clients = [] } = useClients();
   const { clientId: scopeId } = useClientContext();
   const { data: members = [] } = useWorkspaceMembers();
+  const pickLabel = useMemo(() => memberPickerLabels(members), [members]);
   const { user } = useAuth();
   /* The filters are remembered per person until they change them (Reich's
      testing, 20 Oct 2026: "My tasks" reset to everyone's on every visit). */
@@ -849,11 +852,18 @@ export default function Tasks() {
   }
   function keepSteps(t: Task, steps: Step[]) {
     const before = t.subtasks ?? [];
-    const added = steps.map((s, i) => ({ id: `${Date.now()}-${i}`, label: s.minutes ? `${s.text} (~${s.minutes} min)` : s.text, done: false }));
-    update.mutate({ id: t.id, subtasks: [...before, ...added] } as Parameters<typeof update.mutate>[0]);
-    track("ai_result_applied", { action: "break_down", changes_suggested: steps.length, changes_applied: added.length });
+    // Running Break down twice used to add the same steps again (3 Dec). Skip any
+    // step already on the checklist, ignoring case and the "(~30 min)" estimate.
+    const norm = (s: string) => s.replace(/\s*\(~\d+\s*min\)\s*$/i, "").trim().toLowerCase();
+    const have = new Set(before.map((x) => norm(x.label)));
+    const fresh = steps.filter((s) => { const k = norm(s.text); if (have.has(k)) return false; have.add(k); return true; });
+    track("ai_result_applied", { action: "break_down", changes_suggested: steps.length, changes_applied: fresh.length });
     setBd(null);
-    setToast({ message: `Added ${added.length} steps to "${t.title}"`, undo: () => update.mutate({ id: t.id, subtasks: before } as Parameters<typeof update.mutate>[0]) });
+    if (!fresh.length) { setGateNote(`These steps are already on the checklist of "${t.title}".`); return; }
+    const added = fresh.map((s, i) => ({ id: `${Date.now()}-${i}`, label: s.minutes ? `${s.text} (~${s.minutes} min)` : s.text, done: false }));
+    update.mutate({ id: t.id, subtasks: [...before, ...added] } as Parameters<typeof update.mutate>[0]);
+    const skipped = steps.length - fresh.length;
+    setToast({ message: `Added ${added.length} steps to "${t.title}"${skipped ? ` (${skipped} already there)` : ""}`, undo: () => update.mutate({ id: t.id, subtasks: before } as Parameters<typeof update.mutate>[0]) });
   }
 
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -1165,7 +1175,7 @@ export default function Tasks() {
           <option value="unassigned">Unassigned</option>
           {members.length > 0 && (
             <optgroup label="Assigned to">
-              {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+              {members.map((m) => <option key={m.user_id} value={m.user_id}>{(pickLabel[m.user_id] ?? m.name).replace(/ (you)$/, "")}</option>)}
             </optgroup>
           )}
         </select>
@@ -1440,7 +1450,7 @@ export default function Tasks() {
               <label className="field-label">Assignee (responsible)</label>
               <select className="input" value={form.assigneeId} onChange={(e) => setForm((f) => ({ ...f, assigneeId: e.target.value }))}>
                 <option value="">Unassigned</option>
-                {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}{m.is_me ? " (you)" : ""}</option>)}
+                {members.map((m) => <option key={m.user_id} value={m.user_id}>{pickLabel[m.user_id] ?? m.name}</option>)}
               </select>
             </div>
           </div>
@@ -1465,7 +1475,7 @@ export default function Tasks() {
                       on ? "border-accent bg-accent/15 text-accent-soft" : "border-border text-muted hover:text-text",
                     )}
                   >
-                    {on && <Check size={12} />} {m.name}{m.is_me ? " (you)" : ""}
+                    {on && <Check size={12} />} {pickLabel[m.user_id] ?? m.name}
                   </button>
                 );
               })}
@@ -1475,7 +1485,7 @@ export default function Tasks() {
             <label className="field-label" htmlFor="task-waiting-on">Waiting on (optional)</label>
             <select id="task-waiting-on" className="input" value={form.waitingOnId} onChange={(e) => setForm((f) => ({ ...f, waitingOnId: e.target.value }))}>
               <option value="">Nobody</option>
-              {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}{m.is_me ? " (you)" : ""}</option>)}
+              {members.map((m) => <option key={m.user_id} value={m.user_id}>{pickLabel[m.user_id] ?? m.name}</option>)}
             </select>
             <p className="mt-1 text-[11px] text-faint">The person holding it up right now. Use "What's blocking this?" above for the reason.</p>
           </div>

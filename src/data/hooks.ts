@@ -1490,6 +1490,37 @@ export function useWorkspaceMembers() {
   });
 }
 
+/**
+ * Names for people pickers. Two accounts can share a name (the duplicate
+ * Prince and Bryan rows), so when a name appears more than once we add what
+ * tells them apart: job title or role, then the month they joined.
+ * Emails stay private, so they are not used.
+ */
+export function memberPickerLabels(members: Pick<Member, "user_id" | "name" | "role" | "job_function" | "job_title" | "joined_at" | "is_me">[]): Record<string, string> {
+  const count = (key: (m: (typeof members)[number]) => string) => {
+    const c: Record<string, number> = {};
+    for (const m of members) c[key(m)] = (c[key(m)] ?? 0) + 1;
+    return c;
+  };
+  const byName = count((m) => m.name.trim().toLowerCase());
+  const detail = (m: (typeof members)[number]) => (m.job_title?.trim() || memberTitle(m.role, m.job_function ?? null));
+  const byDetail = count((m) => `${m.name.trim().toLowerCase()}|${detail(m)}`);
+  const out: Record<string, string> = {};
+  for (const m of members) {
+    let label = m.name;
+    if (byName[m.name.trim().toLowerCase()] > 1) {
+      const parts = [detail(m)];
+      if (byDetail[`${m.name.trim().toLowerCase()}|${detail(m)}`] > 1 && m.joined_at) {
+        parts.push(`joined ${new Date(m.joined_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}`);
+      }
+      label += ` (${parts.join(", ")})`;
+    }
+    if (m.is_me) label += " (you)";
+    out[m.user_id] = label;
+  }
+  return out;
+}
+
 export function useMemberMutations() {
   const qc = useQueryClient();
   const invalidate = () => { qc.invalidateQueries({ queryKey: ["members"] }); qc.invalidateQueries({ queryKey: ["my-role"] }); };

@@ -88,7 +88,7 @@ export default function Home() {
           <h1 className="text-2xl font-extrabold">{greeting()}{first ? `, ${first}` : ""}</h1>
         </div>
         <span className="chip-accent num">{overall}% overall</span>
-        <span className="chip num"><Flame size={12} />{plural(streak, "day")} streak</span>
+        <span className="chip num"><Flame size={12} />{streak}-day streak</span>
       </div>
 
       {welcome && (
@@ -118,12 +118,13 @@ export default function Home() {
         </div>
       )}
 
-      <div className="card mb-4 grid grid-cols-2 divide-border sm:grid-cols-5 sm:divide-x">
+      {/* A path with no final assessment shows no "0/0 Assessments" box (3 Dec). */}
+      <div className={`card mb-4 grid grid-cols-2 divide-border sm:divide-x ${finals.length ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
         <Stat value={allCourses.filter((c) => c.complete).length} of={allCourses.length} label="Courses" />
         <Stat value={lessonsDone} of={lessons} label="Lessons" />
         <Stat value={checksPassed} of={checks} label={`Checks${avgCheck != null ? ` · ${avgCheck}% avg` : ""}`} />
-        <Stat value={finalsPassed} of={finals.length} label="Assessments" />
-        <div className="col-span-2 border-t border-border px-4 py-3 sm:col-span-1 sm:border-t-0">
+        {finals.length > 0 && <Stat value={finalsPassed} of={finals.length} label="Assessments" />}
+        <div className={`border-border px-4 py-3 sm:col-span-1 sm:border-t-0 ${finals.length ? "col-span-2 border-t" : ""}`}>
           <div className="flex items-baseline justify-between gap-2">
             <p className="text-xs text-muted">Weekly goal</p>
             <p className="num text-lg font-bold">{Math.min(week, goal)}/{goal}</p>
