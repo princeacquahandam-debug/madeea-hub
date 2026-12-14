@@ -1,117 +1,182 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Mail, Search, UserPlus, Users, X } from "lucide-react";
-import { fmtDate, pct, usePeople, type Person, type Role } from "@/lib/api";
-import { errText, supabase } from "@/lib/supabase";
+import { AlertTriangle, Award, Check, Clock, Copy, Loader2, Mail, RefreshCw, Search, UserMinus, UserPlus, Users, X } from "lucide-react";
+import { ago, callFn, fmtDate, plural, useConnections, useStudioPeople, type Role, type StudioPerson } from "@/lib/api";
+import { HUB_URL, errText, supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { Empty, Loading, PageTitle } from "@/components/Shell";
 
 const ROLE_LABEL: Record<Role, string> = { learner: "Learner", trainer: "Trainer", admin: "Admin" };
 
 /**
- * Learners (Abder, 16 Nov): everyone, their Academy role, region and team,
- * progress and certificates; pick the ones not progressing and email them a
- * reminder; invite new people as a learner, trainer or admin.
+ * Learners (PRD 3, screen 8): everyone in the academy with role, department,
+ * progress, scores and last activity; learners not progressing, with a nudge
+ * email for one person or all of them; invitations; role changes and removal.
  */
 export default function Learners() {
   const { isAdmin, me } = useAuth();
-  const people = usePeople();
+  const people = useStudioPeople();
+  const conn = useConnections();
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
-  const [only, setOnly] = useState<"all" | "stuck" | "done">("all");
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [only, setOnly] = useState<"all" | "stalled" | "done">("all");
   const [invite, setInvite] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [nudging, setNudging] = useState<string | null>(null);
 
-  const list = useMemo(() => (people.data ?? []).filter((p) => {
-    if (search && !`${p.name} ${p.email} ${p.region ?? ""} ${p.team ?? ""}`.toLowerCase().includes(search.toLowerCase())) return false;
-    if (only === "stuck") return p.lessons_total > 0 && p.lessons_done < p.lessons_total && p.certificates === 0;
+  const all = people.data ?? [];
+  const list = useMemo(() => all.filter((p) => {
+    if (search && !`${p.name} ${p.email} ${p.department ?? ""} ${p.job_title ?? ""} ${p.region ?? ""} ${p.team ?? ""}`.toLowerCase().includes(search.toLowerCase())) return false;
+    if (only === "stalled") return p.stalled;
     if (only === "done") return p.certificates > 0;
     return true;
-  }), [people.data, search, only]);
+  }), [all, search, only]);
 
   if (people.isLoading) return <Loading />;
 
-  const update = async (p: Person, patch: Partial<Pick<Person, "role" | "region" | "team">>) => {
-    setErr(null);
+  const weekAgo = Date.now() - 7 * 86400000;
+  const active = all.filter((p) => p.last_active && new Date(p.last_active).getTime() > weekAgo).length;
+  const admins = all.filter((p) => p.role === "admin").length;
+  const certs = all.reduce((s, p) => s + p.certificates, 0);
+  const checks = all.map((p) => p.avg_check_pct).filter((x): x is number => x != null);
+  const avgCheck = checks.length ? Math.round(checks.reduce((s, x) => s + x, 0) / checks.length) : null;
+  const stalled = all.filter((p) => p.stalled);
+
+  const update = async (p: StudioPerson, patch: Partial<Pick<StudioPerson, "role" | "region" | "team">>) => {
+    setMsg(null);
     const row = { user_id: p.user_id, role: patch.role ?? p.role, region: (patch.region ?? p.region)?.trim() || null, team: (patch.team ?? p.team)?.trim() || null, updated_at: new Date().toISOString() };
     const { error } = await supabase.from("acad_members").upsert(row, { onConflict: "workspace_id,user_id" });
-    if (error) setErr(errText(error));
+    if (error) setMsg({ ok: false, text: errText(error) });
+    else if (patch.role) setMsg({ ok: true, text: `${p.name} is now ${ROLE_LABEL[patch.role]}.` });
     await qc.invalidateQueries({ queryKey: ["people"] });
   };
 
-  const remind = () => {
-    const to = (people.data ?? []).filter((p) => sel.has(p.user_id)).map((p) => p.email);
-    const subject = "A reminder from MadeEA Academy";
-    const body = `Hi,\n\nA quick reminder that you have learning waiting for you in MadeEA Academy:\n${window.location.origin}\n\nOpen it from the Hub (Learn > MadeEA Academy) to sign in without a password.\n\nThanks`;
-    window.location.href = `mailto:?bcc=${encodeURIComponent(to.join(","))}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  // ST-8.4: a nudge email for one person or for all of them.
+  const nudge = async (targets: StudioPerson[], key: string) => {
+    if (!targets.length) return;
+    if (!conn.data?.email) {
+      const to = targets.map((p) => p.email);
+      const body = `Hi,\n\nA quick reminder that you have training waiting for you in MadeEA Academy:\n${window.location.origin}\n\nOpen it from Executive OS (Learn > MadeEA Academy) to sign in without a password.\n\nThanks`;
+      window.location.href = `mailto:?bcc=${encodeURIComponent(to.join(","))}&subject=${encodeURIComponent("A reminder from MadeEA Academy")}&body=${encodeURIComponent(body)}`;
+      return;
+    }
+    setNudging(key); setMsg(null);
+    try {
+      const r = await callFn<{ sent: number; failed: { user_id: string; error: string }[] }>("academy-invite", { action: "nudge", user_ids: targets.map((p) => p.user_id) });
+      setMsg({ ok: !r.failed.length, text: `Reminder sent to ${plural(r.sent, "person")}.${r.failed.length ? ` ${r.failed.length} didn't send: ${r.failed[0].error}` : ""}` });
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
+    setNudging(null);
   };
 
-  const toggle = (id: string) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); setSel(n); };
+  // ST-8.3: remove someone from the academy's paths. Their account comes from Executive OS.
+  const removePerson = async (p: StudioPerson) => {
+    if (!window.confirm(`Remove ${p.name} from the academy's learning paths?\n\nThey are taken off every path they were enrolled in by name, and any pending invitation is cancelled. Their past progress and certificates are kept.\n\nTheir account itself comes from Executive OS: to remove them completely, remove them in Executive OS > Admin > Team.`)) return;
+    setMsg(null);
+    const { error } = await supabase.from("acad_path_audience").delete().eq("kind", "user").eq("value", p.user_id);
+    if (error) { setMsg({ ok: false, text: errText(error) }); return; }
+    const { data: inv } = await supabase.from("acad_invites").select("id").eq("user_id", p.user_id).is("used_at", null).is("revoked_at", null);
+    for (const i of inv ?? []) await supabase.rpc("acad_invite_revoke", { p_id: i.id });
+    if (p.role !== "learner") await supabase.from("acad_members").upsert({ user_id: p.user_id, role: "learner", updated_at: new Date().toISOString() }, { onConflict: "workspace_id,user_id" });
+    setMsg({ ok: true, text: `${p.name} was removed from the learning paths.` });
+    await qc.invalidateQueries();
+  };
 
   return (
     <>
-      <PageTitle title="Learners" sub="Everyone on the team, their progress, and who needs a nudge."
-        actions={<>
-          <button className="btn" disabled={!sel.size} onClick={remind} title="Opens your email with the selected people in BCC"><Mail size={15} />Email a reminder{sel.size ? ` (${sel.size})` : ""}</button>
-          {isAdmin && <button className="btn-primary" onClick={() => setInvite(true)}><UserPlus size={15} />Invite</button>}
-        </>} />
-      {err && <p className="mb-3 text-sm text-accent-soft">{err}</p>}
+      <PageTitle eyebrow="People" title="Learners" sub="Everyone in the academy, with their role, progress and results. Invite new people here or from a learning path."
+        actions={isAdmin ? <button className="btn-primary" onClick={() => setInvite(true)}><UserPlus size={15} />Invite someone</button> : undefined} />
+
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat icon={Users} label="Learners" value={all.length} sub={plural(admins, "admin")} />
+        <Stat icon={Clock} label="Active this week" value={active} />
+        <Stat icon={Award} label="Certificates issued" value={certs} />
+        <Stat icon={Check} label="Avg. check score" value={avgCheck != null ? `${avgCheck}%` : "—"} />
+      </div>
+
+      <section className="card mb-4 p-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="flex flex-1 items-center gap-2 font-bold"><Mail size={16} className="text-accent-soft" />Learners not progressing</h2>
+          {stalled.length > 1 && <button className="btn" onClick={() => nudge(stalled, "all")} disabled={!!nudging}>{nudging === "all" ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}Nudge all {stalled.length}</button>}
+        </div>
+        {stalled.length === 0 ? (
+          <p className="text-sm text-muted">Everyone with an enrolled learning path has been active in the last 7 days, or has already finished.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {stalled.map((p) => (
+              <li key={p.user_id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <AlertTriangle size={14} className="text-warn" />
+                <div className="min-w-0 flex-1"><p className="truncate font-medium">{p.name}</p><p className="text-xs text-faint">{p.stalled_reason} · {p.avg_progress}% · last active {p.last_active ? ago(p.last_active) : "never"}</p></div>
+                <button className="btn !h-8" onClick={() => nudge([p], p.user_id)} disabled={!!nudging}>{nudging === p.user_id ? <Loader2 size={13} className="animate-spin" /> : <Mail size={13} />}Nudge</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-2 text-xs text-faint">Stalled: enrolled on an unfinished path and inactive for over 7 days, or not started 3 days after enrolling.{conn.data && !conn.data.email ? " Email isn't set up, so Nudge opens your own email app." : ""}</p>
+      </section>
+
+      {msg && <p role="status" className={`mb-3 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="relative min-w-[14rem] flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-          <input className="input !pl-9" placeholder="Search name, email, region, team" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input !pl-9" placeholder="Search name, email, department, region, team" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
         </div>
-        <select className="input !w-auto" value={only} onChange={(e) => setOnly(e.target.value as typeof only)}>
+        <select className="input !w-auto" value={only} onChange={(e) => setOnly(e.target.value as typeof only)} aria-label="Show">
           <option value="all">Everyone</option>
-          <option value="stuck">Not finished</option>
+          <option value="stalled">Not progressing</option>
           <option value="done">Certified</option>
         </select>
-        {only === "stuck" && list.length > 0 && <button className="btn" onClick={() => setSel(new Set(list.map((p) => p.user_id)))}>Select all {list.length}</button>}
       </div>
 
       {list.length === 0 ? <Empty icon={Users} title="Nobody matches">Try another search or filter.</Empty> : (
         <div className="card overflow-x-auto">
-          <table className="w-full min-w-[52rem] text-left text-sm">
-            <thead className="bg-surface-2 text-xs text-muted">
+          <table className="w-full min-w-[62rem] text-left text-sm">
+            <thead className="bg-surface-2 text-xs uppercase tracking-wide text-muted">
               <tr>
-                <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Select all" checked={list.length > 0 && list.every((p) => sel.has(p.user_id))}
-                  onChange={(e) => setSel(e.target.checked ? new Set(list.map((p) => p.user_id)) : new Set())} /></th>
-                <th className="px-3 py-2">Person</th><th className="px-3 py-2">Academy role</th><th className="px-3 py-2">Region</th><th className="px-3 py-2">Team</th>
-                <th className="px-3 py-2">Progress</th><th className="px-3 py-2">Certificates</th><th className="px-3 py-2">Last active</th>
+                <th className="px-3 py-2">Person</th><th className="px-3 py-2">Role</th><th className="px-3 py-2">Department</th>
+                <th className="px-3 py-2">Paths</th><th className="px-3 py-2">Avg. progress</th><th className="px-3 py-2">Lessons</th><th className="px-3 py-2">Avg. check</th>
+                <th className="px-3 py-2">Region / team</th><th className="px-3 py-2">Last active</th>{isAdmin && <th className="px-3 py-2" />}
               </tr>
             </thead>
             <tbody>
               {list.map((p) => (
                 <tr key={p.user_id} className="border-t border-border">
-                  <td className="px-3 py-2"><input type="checkbox" aria-label={`Select ${p.name}`} checked={sel.has(p.user_id)} onChange={() => toggle(p.user_id)} /></td>
-                  <td className="px-3 py-2"><p className="font-semibold">{p.name}</p><p className="text-xs text-faint">{p.email}</p></td>
+                  <td className="px-3 py-2"><p className="font-semibold">{p.name}{p.user_id === me?.user_id && <span className="text-faint"> (you)</span>}</p><p className="text-xs text-faint">{p.email}</p>
+                    {p.invite_pending && <span className="chip mt-1">Invite pending</span>}</td>
                   <td className="px-3 py-2">
                     {isAdmin && p.user_id !== me?.user_id ? (
-                      <select className="input !h-8 !w-auto" value={p.role} onChange={(e) => update(p, { role: e.target.value as Role })}>
+                      <select className="input !h-8 !w-auto" value={p.role} onChange={(e) => update(p, { role: e.target.value as Role })} aria-label={`Role for ${p.name}`}>
                         {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                       </select>
-                    ) : <span className="chip">{ROLE_LABEL[p.role]}</span>}
+                    ) : <span className={p.role === "admin" ? "chip-accent" : "chip"}>{ROLE_LABEL[p.role]}</span>}
                   </td>
-                  <td className="px-3 py-2"><EditCell value={p.region} can={isAdmin} placeholder="Region" onSave={(v) => update(p, { region: v })} /></td>
-                  <td className="px-3 py-2"><EditCell value={p.team} can={isAdmin} placeholder="Team" onSave={(v) => update(p, { team: v })} /></td>
-                  <td className="px-3 py-2">
-                    {p.lessons_total ? (
-                      <div className="w-36"><div className="bar"><span style={{ width: `${pct(p.lessons_done, p.lessons_total)}%` }} /></div>
-                        <p className="mt-1 text-xs text-faint">{p.lessons_done}/{p.lessons_total} lessons · {p.paths_assigned} path{p.paths_assigned === 1 ? "" : "s"}</p></div>
-                    ) : <span className="text-xs text-faint">No path assigned</span>}
-                  </td>
-                  <td className="px-3 py-2">{p.certificates ? <span className="chip-good">{p.certificates}</span> : <span className="text-faint">0</span>}</td>
-                  <td className="px-3 py-2 text-xs text-faint">{p.last_active ? fmtDate(p.last_active) : "Never"}</td>
+                  <td className="px-3 py-2"><p>{p.department ?? <span className="text-faint">—</span>}</p>{p.job_title && <p className="text-xs text-faint">{p.job_title}</p>}</td>
+                  <td className="num px-3 py-2">{p.paths_assigned ? `${p.paths_completed}/${p.paths_assigned}` : <span className="text-faint">0</span>}</td>
+                  <td className="px-3 py-2">{p.paths_assigned ? <div className="flex items-center gap-2"><div className="bar w-20"><span style={{ width: `${p.avg_progress}%` }} /></div><span className="num text-xs">{p.avg_progress}%</span></div> : <span className="text-xs text-faint">No path</span>}</td>
+                  <td className="num px-3 py-2">{p.lessons_done}</td>
+                  <td className="num px-3 py-2">{p.avg_check_pct != null ? `${p.avg_check_pct}%` : <span className="text-faint">—</span>}</td>
+                  <td className="px-3 py-2"><div className="flex gap-1"><EditCell value={p.region} can={isAdmin} placeholder="Region" onSave={(v) => update(p, { region: v })} /><EditCell value={p.team} can={isAdmin} placeholder="Team" onSave={(v) => update(p, { team: v })} /></div></td>
+                  <td className="px-3 py-2 text-xs text-faint">{p.last_active ? ago(p.last_active) : "Never"}</td>
+                  {isAdmin && <td className="px-3 py-2 text-right">{p.user_id !== me?.user_id && <button className="btn-ghost !h-8 text-accent-soft" onClick={() => removePerson(p)} aria-label={`Remove ${p.name}`} title="Remove from the academy's paths"><UserMinus size={14} /></button>}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      <p className="mt-2 text-xs text-faint">People come from Executive OS. To add or remove an account completely, use <a className="underline" href={`${HUB_URL}/admin`} target="_blank" rel="noreferrer">Executive OS &gt; Admin &gt; Team</a>.</p>
       {isAdmin && <PendingInvites />}
       {invite && <InviteDialog onClose={() => setInvite(false)} />}
     </>
+  );
+}
+
+function Stat({ icon: Icon, label, value, sub }: { icon: typeof Users; label: string; value: React.ReactNode; sub?: string }) {
+  return (
+    <div className="card p-4">
+      <p className="flex items-center gap-1.5 text-xs text-muted"><Icon size={13} className="text-accent-soft" />{label}</p>
+      <p className="num mt-1 text-2xl font-extrabold">{value}</p>
+      {sub && <p className="text-xs text-faint">{sub}</p>}
+    </div>
   );
 }
 
@@ -221,12 +286,23 @@ function PendingInvites() {
     retry: false,
   });
   const [copied, setCopied] = useState<string | null>(null);
+  const [resent, setResent] = useState<string | null>(null);
+  const [rerr, setRerr] = useState<string | null>(null);
   if (inv.isError || !inv.data || inv.data.length === 0) return null;
   const origin = window.location.origin;
   const copy = async (row: InviteRow) => {
     const link = `${origin}/invite/${row.token}`;
     try { await navigator.clipboard.writeText(link); setCopied(row.id); setTimeout(() => setCopied(null), 2000); }
     catch { window.prompt("Copy this link:", link); }
+  };
+  // ST-8.2: resend. A new link is made and emailed; the old one stops working.
+  const resendInvite = async (row: InviteRow) => {
+    setRerr(null); setResent(null);
+    try {
+      const r = await callFn<{ emailed: boolean; email_error?: string; link: string }>("academy-invite", { action: "create", email: row.email, full_name: row.full_name ?? "", role: row.role, send_email: true });
+      setResent(r.emailed ? `New invitation emailed to ${row.email}. The old link no longer works.` : `New link made for ${row.email} (${r.email_error ?? "not emailed"}). Copy it below.`);
+      await qc.invalidateQueries({ queryKey: ["invites"] });
+    } catch (e) { setRerr(e instanceof Error ? e.message : String(e)); }
   };
   const cancel = async (row: InviteRow) => {
     if (!window.confirm(`Cancel the invitation for ${row.email}? The link stops working.`)) return;
@@ -236,7 +312,9 @@ function PendingInvites() {
   return (
     <section className="card mt-4 p-5">
       <h2 className="mb-1 font-bold">Pending invitations</h2>
-      <p className="mb-3 text-sm text-muted">Not accepted yet. Copy a link to send it another way.</p>
+      <p className="mb-3 text-sm text-muted">Not accepted yet. Resend makes a new link and cancels the old one; or copy a link to send it another way.</p>
+      {resent && <p role="status" className="mb-2 rounded-lg bg-good/15 px-3 py-2 text-sm text-good">{resent}</p>}
+      {rerr && <p role="alert" className="mb-2 text-sm text-accent-soft">{rerr}</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[36rem] text-sm">
           <thead><tr className="text-left text-xs uppercase tracking-wide text-faint"><th className="pb-2 font-semibold">Person</th><th className="pb-2 font-semibold">Role</th><th className="pb-2 font-semibold">Status</th><th className="pb-2" /></tr></thead>
@@ -251,6 +329,7 @@ function PendingInvites() {
                   <td className="py-2 text-right">
                     <div className="flex justify-end gap-1.5">
                       {!expired && <button className="btn !h-8" onClick={() => void copy(r)}>{copied === r.id ? <><Check size={13} />Copied</> : <><Copy size={13} />Copy link</>}</button>}
+                      <button className="btn !h-8" onClick={() => void resendInvite(r)}><RefreshCw size={13} />Resend</button>
                       <button className="btn-ghost !h-8" onClick={() => void cancel(r)}>Cancel</button>
                     </div>
                   </td>

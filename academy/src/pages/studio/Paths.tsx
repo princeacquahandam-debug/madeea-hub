@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, ArrowUp, Plus, Route as RouteIcon, Save, Sparkles, Trash2, X } from "lucide-react";
-import { fmtDate, useCourses, usePathCourses, usePaths, usePeople, type AnswerKey, type Audience, type Path, type Question } from "@/lib/api";
+import { Award, ArrowDown, ArrowLeft, ArrowUp, BookOpen, Check, Copy, GraduationCap, Loader2, Mail, Plus, Route as RouteIcon, Save, Sparkles, Trash2, UserMinus, Users, X } from "lucide-react";
+import { ago, callFn, fmtDate, plural, useConnections, useCourses, usePathCourses, usePathLearners, usePathReport, usePaths, usePeople, type AnswerKey, type Audience, type Path, type Question } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { errText, supabase } from "@/lib/supabase";
 import { Empty, Loading, PageTitle } from "@/components/Shell";
 import { QuestionList, questionProblems, type DraftQuestion } from "@/components/QuestionEditor";
@@ -11,6 +12,7 @@ import { cleanQuestion } from "./CourseEditor";
 export function PathList() {
   const paths = usePaths();
   const pcs = usePathCourses();
+  const report = usePathReport();
   const nav = useNavigate();
   const qc = useQueryClient();
   const [err, setErr] = useState<string | null>(null);
@@ -25,7 +27,7 @@ export function PathList() {
 
   return (
     <>
-      <PageTitle title="Learning paths" sub="A path groups courses, adds an optional final assessment, and decides who it's for."
+      <PageTitle eyebrow="Learning paths" title="Learning Paths" sub="A learning path is a guided sequence of courses with an optional final assessment. Enroll learners into a path."
         actions={<button className="btn-primary" onClick={create}><Plus size={15} />New learning path</button>} />
       {err && <p className="mb-4 text-sm text-accent-soft">{err}</p>}
       {!paths.data?.length ? <Empty icon={RouteIcon} title="No learning paths yet">Publish a course, then create a path and assign it.</Empty> : (
@@ -39,8 +41,14 @@ export function PathList() {
                 </div>
                 <span className={p.status === "published" ? "chip-good" : "chip"}>{p.status === "published" ? "Live" : "Draft"}</span>
               </div>
-              <p className="text-sm text-muted">
-                {(pcs.data ?? []).filter((x) => x.path_id === p.id).length} courses · {p.has_final ? `final assessment, pass ${p.pass_pct}%` : "no final assessment"} · {p.audience === "all" ? "everyone" : "selected people"}
+              {p.description && <p className="line-clamp-2 text-sm text-muted">{p.description}</p>}
+              <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-faint">
+                <span className="flex items-center gap-1"><BookOpen size={12} />{plural((pcs.data ?? []).filter((x) => x.path_id === p.id).length, "course")}</span>
+                <span className="flex items-center gap-1"><GraduationCap size={12} />{p.has_final ? `Final assessment · pass ${p.pass_pct}%` : "No final assessment"}</span>
+              </p>
+              <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-faint">
+                <span className="flex items-center gap-1"><Users size={12} />{p.audience === "all" ? "Open to all" : "By enrollment"}{(() => { const r = report.data?.find((x) => x.path_id === p.id); return r ? ` · ${r.assigned} enrolled` : ""; })()}</span>
+                <span className="flex items-center gap-1"><Award size={12} />{plural(report.data?.find((x) => x.path_id === p.id)?.completed ?? 0, "certificate")}</span>
               </p>
               <p className="text-xs text-faint">Updated {fmtDate(p.updated_at)}</p>
             </Link>
@@ -90,8 +98,13 @@ export function PathEditor() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [aud, setAud] = useState({ kind: "user" as Audience["kind"], value: "" });
+  const [base, setBase] = useState<PDraft | null>(null);
+  const learners = usePathLearners(d?.path.status === "published" ? id : undefined);
+  const [aiCount, setAiCount] = useState(15);
+  const [aiBusy, setAiBusy] = useState(false);
+  const conn = useConnections();
 
-  useEffect(() => { if (q.data) { setD(q.data); setOrig(JSON.stringify(q.data)); } }, [q.data]);
+  useEffect(() => { if (q.data) { setD(q.data); setOrig(JSON.stringify(q.data)); setBase(q.data); } }, [q.data]);
   const dirty = useMemo(() => !!d && JSON.stringify(d) !== orig, [d, orig]);
   const regions = useMemo(() => [...new Set((people.data ?? []).map((p) => p.region).filter(Boolean) as string[])], [people.data]);
   const teams = useMemo(() => [...new Set((people.data ?? []).map((p) => p.team).filter(Boolean) as string[])], [people.data]);
@@ -121,7 +134,7 @@ export function PathEditor() {
     }
     setBusy(true); setMsg(null);
     try {
-      const before = q.data!;
+      const before = base ?? q.data!;
       const { error: pe } = await supabase.from("acad_paths").update({
         title: p.title.trim(), kind: p.kind?.trim() || null, description: p.description?.trim() || null, status: next,
         has_final: p.has_final, pass_pct: p.pass_pct, time_limit_min: p.time_limit_min, attempts_allowed: p.attempts_allowed,
@@ -136,12 +149,15 @@ export function PathEditor() {
         const { error } = await supabase.from("acad_path_courses").insert(d.courseIds.map((course_id, i) => ({ path_id: p.id, course_id, position: i })));
         if (error) throw error;
       }
-      const { error: da } = await supabase.from("acad_path_audience").delete().eq("path_id", p.id);
-      if (da) throw da;
-      if (p.audience === "selected" && d.audience.length) {
-        const { error } = await supabase.from("acad_path_audience").insert(d.audience.map((a) => ({ ...a, path_id: p.id })));
+      // Only the changes, so everyone keeps their enrollment date (stalled-learner rule, ST-8.4).
+      const akey = (a: Audience) => `${a.kind}:${a.value.toLowerCase()}`;
+      const had = new Set(before.audience.map(akey)), now = new Set(d.audience.map(akey));
+      for (const a of before.audience.filter((x) => !now.has(akey(x)))) {
+        const { error } = await supabase.from("acad_path_audience").delete().eq("path_id", p.id).eq("kind", a.kind).eq("value", a.value);
         if (error) throw error;
       }
+      const added = d.audience.filter((x) => !had.has(akey(x))).map((a) => ({ path_id: p.id, kind: a.kind, value: a.value }));
+      if (added.length) { const { error } = await supabase.from("acad_path_audience").insert(added); if (error) throw error; }
       const keep = new Set(d.bank.map((b) => b.id));
       const gone = before.bank.filter((b) => !keep.has(b.id)).map((b) => b.id);
       if (gone.length) { const { error } = await supabase.from("acad_questions").delete().in("id", gone); if (error) throw error; }
@@ -157,7 +173,7 @@ export function PathEditor() {
       }
       await qc.invalidateQueries();
       const fresh = await loadPath(p.id);
-      if (fresh) { setD(fresh); setOrig(JSON.stringify(fresh)); }
+      if (fresh) { setD(fresh); setOrig(JSON.stringify(fresh)); setBase(fresh); }
       setMsg({ ok: true, text: next === "published" ? "Live. It now shows on the learners' overview." : status === "draft" ? "Taken offline (draft)." : "Saved." });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
@@ -172,6 +188,30 @@ export function PathEditor() {
     if (error) { setMsg({ ok: false, text: errText(error) }); return; }
     await qc.invalidateQueries();
     nav("/studio/paths");
+  };
+
+  // After enrolling or removing someone on the server: take the fresh list, keep any other unsaved edits.
+  const refreshAudience = async () => {
+    const fresh = await loadPath(p.id);
+    if (!fresh) return;
+    setD((cur) => (cur ? { ...cur, audience: fresh.audience } : cur));
+    setOrig((o) => { try { return JSON.stringify({ ...JSON.parse(o), audience: fresh.audience }); } catch { return o; } });
+    setBase((b) => (b ? { ...b, audience: fresh.audience } : fresh));
+    await qc.invalidateQueries({ queryKey: ["path-learners", p.id] });
+    await qc.invalidateQueries({ queryKey: ["people"] });
+    await qc.invalidateQueries({ queryKey: ["path-report"] });
+  };
+
+  // ST-7.5: AI drafts 3 to 40 questions from the path's courses, added to the bank for review.
+  const draftQuestions = async () => {
+    setAiBusy(true); setMsg(null);
+    try {
+      const r = await callFn<{ questions: { prompt: string; choices: string[]; correct_index: number; explanation: string; difficulty: "easy" | "medium" | "hard" }[] }>("academy-ai", { action: "questions", path_id: p.id, count: aiCount });
+      const add: DraftQuestion[] = r.questions.map((x) => ({ id: crypto.randomUUID(), kind: "choice", prompt: x.prompt, choices: x.choices, explanation: x.explanation ?? "", difficulty: x.difficulty, correct_index: x.correct_index, model_answer: "" }));
+      setD((cur) => (cur ? { ...cur, bank: [...cur.bank, ...add] } : cur));
+      setMsg({ ok: true, text: `Added ${plural(add.length, "question")} drafted by AI. Check each one, then Save.` });
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
+    setAiBusy(false);
   };
 
   const num = (v: string, min: number, max: number) => { const n = Number(v); return v === "" || !Number.isFinite(n) ? null : Math.min(max, Math.max(min, Math.round(n))); };
@@ -255,7 +295,11 @@ export function PathEditor() {
               <span className="chip">{d.bank.length} questions</span>
               <span className="text-xs text-faint">easy {counts.easy} · medium {counts.medium} · hard {counts.hard}</span>
               <div className="flex-1" />
-              <button className="btn" disabled title="Arrives once Abder's AI flow is in: generate a large bank from the path's courses"><Sparkles size={14} />Generate with AI · soon</button>
+              <label className="sr-only" htmlFor="aic">How many questions</label>
+              <select id="aic" className="input !h-9 !w-auto" value={aiCount} onChange={(e) => setAiCount(Number(e.target.value))}>{[3, 5, 10, 15, 20, 30, 40].map((n) => <option key={n} value={n}>{n} questions</option>)}</select>
+              <button className="btn" onClick={draftQuestions} disabled={aiBusy || !chosen.length || conn.data?.ai == null} title={conn.data?.ai == null ? "AI isn't connected on the server" : !chosen.length ? "Add courses first" : "Drafted from the courses in this path"}>
+                {aiBusy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}{aiBusy ? "Drafting…" : "Draft with AI"}
+              </button>
             </div>
             {d.bank.length < p.exam_size && <p className="mb-2 text-sm text-warn">The bank needs at least {p.exam_size} questions (one attempt's worth). A bank several times bigger keeps attempts different.</p>}
             <QuestionList items={d.bank} onChange={(bank) => setD({ ...d, bank })} allowText={false} showDifficulty />
@@ -264,10 +308,11 @@ export function PathEditor() {
       </section>
 
       <section className="card mb-4 p-5">
-        <h2 className="mb-3 font-bold">Who it's for</h2>
+        <h2 className="mb-1 font-bold">Who can take it</h2>
+        <p className="mb-3 text-sm text-muted">{p.audience === "all" ? "Everyone in the academy sees this path once it is live." : "Only people enrolled here, or in a chosen region or team, see this path."}</p>
         <div className="mb-3 flex gap-4 text-sm">
-          <label className="flex items-center gap-2"><input type="radio" checked={p.audience === "all"} onChange={() => setP({ audience: "all" })} />Everyone in the Academy</label>
-          <label className="flex items-center gap-2"><input type="radio" checked={p.audience === "selected"} onChange={() => setP({ audience: "selected" })} />Selected people, regions or teams</label>
+          <label className="flex items-center gap-2"><input type="radio" checked={p.audience === "all"} onChange={() => setP({ audience: "all" })} />Open to everyone</label>
+          <label className="flex items-center gap-2"><input type="radio" checked={p.audience === "selected"} onChange={() => setP({ audience: "selected" })} />By enrollment only</label>
         </div>
         {p.audience === "selected" && (
           <>
@@ -305,7 +350,116 @@ export function PathEditor() {
         )}
       </section>
 
+      <EnrollSection pathId={p.id} open={p.audience === "all"} live={p.status === "published"} dirty={dirty} onChanged={refreshAudience}
+        audience={d.audience} people={people.data ?? []} learners={learners.data ?? []} />
+
       <button className="btn-ghost text-accent-soft" onClick={remove}><Trash2 size={14} />Delete learning path</button>
     </>
+  );
+}
+
+type EnrollResult = { email: string; status: "enrolled" | "invited" | "already" | "error"; emailed?: boolean; link?: string; error?: string };
+type PersonLite = { user_id: string; name: string; email: string };
+type LearnerLite = { user_id: string; name: string; email: string; status: string; progress: number; last_active: string | null; invite_pending: boolean; how: string };
+
+/**
+ * Enroll by pasting emails, and the people enrolled (PRD 3, ST-7.6 to ST-7.8).
+ * New people get an invitation and existing people a notification. Without
+ * email set up, the invitation links are shown to copy.
+ */
+function EnrollSection({ pathId, open, live, dirty, onChanged, audience, people, learners }: {
+  pathId: string; open: boolean; live: boolean; dirty: boolean; onChanged: () => Promise<void>;
+  audience: Audience[]; people: PersonLite[]; learners: LearnerLite[];
+}) {
+  const { isAdmin } = useAuth();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [results, setResults] = useState<EnrollResult[] | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  const enroll = async () => {
+    setBusy(true); setErr(null); setResults(null);
+    try {
+      const r = await callFn<{ results: EnrollResult[] }>("academy-invite", { action: "enroll", path_id: pathId, emails: text, send_email: true });
+      setResults(r.results);
+      if (r.results.some((x) => x.status !== "error")) setText(r.results.filter((x) => x.status === "error").map((x) => x.email).join("\n"));
+      await onChanged();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    setBusy(false);
+  };
+
+  const removePerson = async (uid: string, name: string) => {
+    if (!window.confirm(`Remove ${name} from this path? Their progress on the courses is kept, but the path no longer shows for them${open ? " unless it's open to everyone" : ""}.`)) return;
+    setRemoving(uid);
+    const { error } = await supabase.from("acad_path_audience").delete().eq("path_id", pathId).eq("kind", "user").eq("value", uid);
+    setRemoving(null);
+    if (error) { setErr(errText(error)); return; }
+    await onChanged();
+  };
+
+  const copy = async (link: string) => {
+    try { await navigator.clipboard.writeText(link); setCopied(link); setTimeout(() => setCopied(null), 2000); }
+    catch { window.prompt("Copy this link:", link); }
+  };
+
+  const enrolled = audience.filter((a) => a.kind === "user");
+  const who = (uid: string) => people.find((x) => x.user_id === uid);
+  const row = (uid: string) => learners.find((x) => x.user_id === uid);
+  const STATUS: Record<string, string> = { not_started: "Not started", in_progress: "In progress", completed: "Completed" };
+
+  return (
+    <section className="card mb-4 p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold"><Mail size={16} className="text-accent-soft" />Enroll people</h2>
+      <p className="mb-3 text-sm text-muted">Paste email addresses, one per line or separated by commas. People already in the academy are enrolled and emailed; new people get an invitation{isAdmin ? "" : " (academy admins only)"}.</p>
+      {dirty && <p className="mb-2 text-xs text-warn">You have unsaved changes above. They stay as they are; only the enrollments change.</p>}
+      <textarea className="textarea num" rows={3} placeholder={"name@company.com\nanother@company.com"} value={text} onChange={(e) => setText(e.target.value)} aria-label="Email addresses" />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button className="btn-primary" onClick={enroll} disabled={busy || !text.trim()}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}{busy ? "Enrolling…" : "Enroll"}</button>
+        {!live && <span className="text-xs text-faint">The path is a draft: enrolled people see it once you publish.</span>}
+      </div>
+      {err && <p role="alert" className="mt-2 text-sm text-accent-soft">{err}</p>}
+      {results && (
+        <ul className="mt-3 space-y-1.5" aria-live="polite">
+          {results.map((r) => (
+            <li key={r.email} className="rounded-lg border border-border px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium">{r.email}</span>
+                <span className={r.status === "error" ? "chip-warn" : "chip-good"}>
+                  {r.status === "enrolled" ? (r.emailed ? "Enrolled · notified" : "Enrolled") : r.status === "invited" ? (r.emailed ? "Invited · email sent" : "Invited") : r.status === "already" ? "Already enrolled" : "Not enrolled"}
+                </span>
+              </div>
+              {r.error && <p className="mt-1 text-xs text-muted">{r.error}</p>}
+              {r.link && !r.emailed && (
+                <div className="mt-1.5 flex gap-2">
+                  <input className="input !h-8 num text-xs" readOnly value={r.link} onFocus={(e) => e.currentTarget.select()} aria-label={`Invitation link for ${r.email}`} />
+                  <button className="btn !h-8 shrink-0" onClick={() => void copy(r.link!)}>{copied === r.link ? <><Check size={13} />Copied</> : <><Copy size={13} />Copy link</>}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h3 className="mb-2 mt-5 font-bold">Enrolled {enrolled.length ? <span className="chip ml-1">{enrolled.length}</span> : null}</h3>
+      {open && <p className="mb-2 text-sm text-muted">This path is open to everyone{live && learners.length ? `: ${learners.length} ${learners.length === 1 ? "person" : "people"} can take it` : ""}. People enrolled here also get it if you switch to enrollment only.</p>}
+      {enrolled.length === 0 ? <p className="text-sm text-muted">Nobody enrolled by name yet.</p> : (
+        <ul className="divide-y divide-border">
+          {enrolled.map((a) => {
+            const pe = who(a.value), lr = row(a.value);
+            const name = pe?.name ?? lr?.name ?? "Someone";
+            return (
+              <li key={a.value} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <div className="min-w-0 flex-1"><p className="truncate font-medium">{name}</p><p className="truncate text-xs text-faint">{pe?.email ?? lr?.email}{a.enrolled_at ? ` · enrolled ${fmtDate(a.enrolled_at)}` : ""}</p></div>
+                {lr && <span className="text-xs text-faint">{STATUS[lr.status] ?? ""} · {lr.progress}%{lr.last_active ? ` · active ${ago(lr.last_active)}` : ""}</span>}
+                {lr?.invite_pending && <span className="chip">Invite pending</span>}
+                <button className="btn-ghost !h-8 text-accent-soft" onClick={() => removePerson(a.value, name)} disabled={removing === a.value} aria-label={`Remove ${name}`}><UserMinus size={14} />Remove</button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Eraser, KeyRound, PenLine, RefreshCw, Save, ShieldCheck, Upload, Users } from "lucide-react";
 import { HUB_URL } from "@/lib/supabase";
-import { ago, useSettings } from "@/lib/api";
+import { ago, useConnections, useSettings } from "@/lib/api";
 import { errText, mediaUrl, supabase, uploadMedia } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { Loading, PageTitle } from "@/components/Shell";
@@ -52,6 +52,7 @@ export default function Settings() {
   return (
     <>
       <PageTitle eyebrow="Academy" title="Settings" sub="Academy-wide settings that apply to every learner." />
+      <Connections />
       <SingleSignOn />
       <LearnerSettings />
       {msg &&<p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
@@ -410,6 +411,29 @@ function LearnerSettings() {
         <button className="btn-primary" onClick={save} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save"}</button>
         {msg && <p className={`text-sm ${msg.ok ? "text-good" : "text-accent-soft"}`}>{msg.text}</p>}
       </div>
+    </section>
+  );
+}
+
+/** PRD 3, ST-11.5: whether AI and email are connected on the server. */
+function Connections() {
+  const c = useConnections();
+  const AI: Record<string, string> = { claude: "Anthropic Claude", deepseek: "DeepSeek", openai: "OpenAI" };
+  const row = (ok: boolean | undefined, label: string, on: string, off: string) => (
+    <li className="flex items-start gap-2.5">
+      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${c.isLoading ? "bg-faint" : ok ? "bg-good" : "bg-warn"}`} aria-hidden />
+      <span><b>{label}</b><span className="block text-xs text-muted">{c.isLoading ? "Checking…" : ok ? on : off}</span></span>
+    </li>
+  );
+  return (
+    <section className="card mb-4 p-5">
+      <h2 className="mb-3 font-bold">Connections</h2>
+      <ul className="grid gap-3 sm:grid-cols-2">
+        {row(!!c.data?.ai, "AI course builder", `Connected: ${AI[c.data?.ai ?? ""] ?? c.data?.ai}. Create with AI and AI-drafted assessment questions work.`,
+          c.data?.reachable === false ? "The server can't be reached right now." : "Not connected. Add ANTHROPIC_API_KEY or DEEPSEEK_API_KEY on the server; courses can still be built by hand.")}
+        {row(c.data?.email, "Email", "Connected. Invitations, enrollment notices and nudges are emailed.",
+          "Not connected. Invitation links are shown to copy, and nudges open your own email app.")}
+      </ul>
     </section>
   );
 }

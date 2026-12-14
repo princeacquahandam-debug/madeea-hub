@@ -15,6 +15,8 @@ export type Block =
 export interface Course {
   id: string; workspace_id: string; title: string; description: string | null; level: Level; icon: string;
   cover_path: string | null; status: "draft" | "published"; created_at: string; updated_at: string; published_at: string | null;
+  /** 0118 (Studio PRD): who the course is for, learning objectives (one per line), drafted with AI. */
+  audience?: string | null; objectives?: string | null; ai_generated?: boolean;
 }
 export interface Module { id: string; course_id: string; title: string; position: number; pass_pct: number }
 export interface Lesson { id: string; module_id: string; title: string; minutes: number; blocks: Block[]; position: number }
@@ -30,7 +32,7 @@ export interface Path {
   audience: "all" | "selected"; due_days: number | null; created_at: string; updated_at: string; published_at: string | null;
 }
 export interface PathCourse { path_id: string; course_id: string; position: number }
-export interface Audience { path_id: string; kind: "user" | "region" | "team"; value: string }
+export interface Audience { path_id: string; kind: "user" | "region" | "team"; value: string; enrolled_at?: string }
 export interface Certificate { id: string; user_id: string; path_id: string; score: number | null; code: string; issued_at: string }
 export interface Exam { id: string; path_id: string; started_at: string; submitted_at: string | null; score: number | null; total: number | null; passed: boolean | null; timed_out?: boolean }
 export interface Me { user_id: string; role: Role | null; workspace_id: string | null; name: string | null; email: string | null }
@@ -221,6 +223,63 @@ export const usePeople = (enabled = true) =>
     enabled,
     queryFn: async () => (await must(supabase.rpc("acad_people"))) as Person[],
   });
+
+
+// ── Studio (PRD 3, 0118) ────────────────────────────────────────────────────
+export interface CourseStat { course_id: string; modules: number; lessons: number; rating: number | null; reviews: number; paths: number; live_paths: number }
+export const useCourseStats = () =>
+  useQuery({ queryKey: ["course-stats"], queryFn: async () => (await must(supabase.rpc("acad_course_stats"))) as CourseStat[] });
+
+export interface StudioPerson {
+  user_id: string; name: string; email: string; hub_role: string; role: Role; department: string | null; job_title: string | null;
+  region: string | null; team: string | null; paths_assigned: number; paths_completed: number; avg_progress: number;
+  lessons_done: number; avg_check_pct: number | null; certificates: number; last_active: string | null;
+  stalled: boolean; stalled_reason: string | null; invite_pending: boolean;
+}
+export const useStudioPeople = () =>
+  useQuery({ queryKey: ["people", "studio"], queryFn: async () => (await must(supabase.rpc("acad_studio_people"))) as StudioPerson[] });
+
+export interface PathLearner {
+  user_id: string; name: string; email: string; department: string | null; job_title: string | null; enrolled_at: string | null;
+  how: "all" | "user" | "region" | "team"; progress: number; checks_passed: number; checks_total: number;
+  best_exam_pct: number | null; exam_passed: boolean; status: "not_started" | "in_progress" | "completed"; last_active: string | null; invite_pending: boolean;
+}
+export const usePathLearners = (pathId: string | undefined) =>
+  useQuery({ queryKey: ["path-learners", pathId], enabled: !!pathId, queryFn: async () => (await must(supabase.rpc("acad_path_learners", { p_path: pathId }))) as PathLearner[] });
+
+export interface CourseCompletion { course_id: string; title: string; sort_order: number; completed: number; enrolled: number }
+export const useCourseCompletion = (pathId: string | undefined) =>
+  useQuery({ queryKey: ["course-completion", pathId], enabled: !!pathId, queryFn: async () => (await must(supabase.rpc("acad_path_course_completion", { p_path: pathId }))) as CourseCompletion[] });
+
+export interface PathReportRow { path_id: string; title: string; assigned: number; started: number; completed: number; avg_score: number | null }
+export const usePathReport = () =>
+  useQuery({ queryKey: ["path-report"], queryFn: async () => (await must(supabase.rpc("acad_path_report"))) as PathReportRow[] });
+
+/** Is AI generation and email set up on the server? (ST-3.6, ST-11.5) */
+export const useConnections = () =>
+  useQuery({
+    queryKey: ["connections"],
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await supabase.functions.invoke("academy-ai", { body: { action: "status" } });
+      if (error) return { ai: null as string | null, email: false, reachable: false };
+      const r = data as { ai: string | null; email: boolean };
+      return { ai: r.ai, email: !!r.email, reachable: true };
+    },
+  });
+
+/** Calls an Academy edge function and returns its JSON, with the server's error text when it fails. */
+export async function callFn<T>(name: string, body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke(name, { body });
+  if (error) {
+    let msg = error.message;
+    try { const ctx = (error as { context?: Response }).context; if (ctx) { const j = await ctx.json(); if (j?.error) msg = j.error; } } catch { /* keep msg */ }
+    if (/Failed to send a request|fetch/i.test(msg)) msg = "Couldn't reach the server. Check your connection and try again.";
+    throw new Error(msg);
+  }
+  return data as T;
+}
 
 /** "1 lesson", "2 lessons". */
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

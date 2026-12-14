@@ -52,10 +52,19 @@ export function BlockEditor({ blocks, onChange, workspaceId }: { blocks: Block[]
   );
 }
 
+/** PRD 3, ST-4.3: lesson images are JPG, PNG, WebP or GIF, up to 4 MB. */
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export function imageProblem(f: File): string | null {
+  if (!IMAGE_TYPES.includes(f.type)) return "Use a JPG, PNG, WebP or GIF image.";
+  if (f.size > 4 * 1024 * 1024) return `That image is ${(f.size / 1048576).toFixed(1)} MB. Images can be up to 4 MB.`;
+  return null;
+}
+
 function useUpload(workspaceId: string, kind: string) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const run = async (file: File) => {
+    if (kind === "images") { const p = imageProblem(file); if (p) { setErr(p); return null; } }
     setBusy(true); setErr(null);
     try { return await uploadMedia(workspaceId, file, kind); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); return null; }
@@ -71,11 +80,12 @@ function ImageBlock({ block, onChange, workspaceId }: { block: Extract<Block, { 
   return (
     <div className="space-y-2">
       {src && <img src={src} alt="" className="max-h-64 rounded-lg border border-border object-contain" />}
-      <input ref={input} type="file" accept="image/*" className="hidden" onChange={async (e) => {
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={async (e) => {
         const f = e.target.files?.[0]; e.target.value = "";
         if (f) { const p = await up.run(f); if (p) onChange({ ...block, path: p }); }
       }} />
       <button className="btn" onClick={() => input.current?.click()} disabled={up.busy}><Upload size={14} />{up.busy ? "Uploading…" : src ? "Replace image" : "Upload image"}</button>
+      {!src && <span className="ml-2 text-xs text-faint">JPG, PNG, WebP or GIF, up to 4 MB</span>}
       {up.err && <p className="text-sm text-accent-soft">{up.err}</p>}
       <input className="input" placeholder="Caption (optional)" value={block.caption ?? ""} onChange={(e) => onChange({ ...block, caption: e.target.value })} />
     </div>

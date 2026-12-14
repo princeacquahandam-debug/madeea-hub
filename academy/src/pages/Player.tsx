@@ -152,6 +152,13 @@ export default function Player({ preview = false }: { preview?: boolean }) {
           <button className="btn-ghost shrink-0 px-2" onClick={() => setContents(true)} aria-label="Contents"><Layers size={16} /><span className="hidden sm:inline">Contents</span></button>
         </div>
         <div className="h-0.5 bg-border"><div className="h-full bg-accent transition-all" style={{ width: `${coursePct}%` }} /></div>
+        {/* PRD 3, ST-5.3: a clear banner and a way back to the editor. */}
+        {preview && (
+          <div role="note" className="flex items-center gap-2 bg-warn/15 px-3 py-1.5 text-xs text-warn sm:justify-center">
+            <span className="min-w-0 flex-1 sm:flex-none"><b>Preview.</b> This is the course exactly as learners see it, with every module unlocked. Nothing you do here is saved.</span>
+            <Link to={exitTo} className="shrink-0 font-semibold underline">Back to the editor</Link>
+          </div>
+        )}
       </header>
 
       {contents && (
@@ -308,7 +315,8 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
 
   const submit = async () => {
     setBusy(true); setErr(null);
-    const { data, error } = await supabase.rpc("acad_grade_quiz", { p_module: moduleId, p_answers: answers });
+    // Preview (ST-5.2): graded the same way, but nothing is saved.
+    const { data, error } = await supabase.rpc(preview ? "acad_preview_grade_quiz" : "acad_grade_quiz", { p_module: moduleId, p_answers: answers });
     setBusy(false);
     if (error) { setErr(errText(error)); return; }
     setResult(data as QuizResult);
@@ -322,7 +330,7 @@ function Quiz({ moduleId, questions, passPct, preview }: { moduleId: string; que
   return (
     <div>
       <p className="mb-4 text-xs text-muted">
-        Answer all {choiceCount} question{choiceCount === 1 ? "" : "s"} · Pass mark {passPct}%{preview ? " · in preview, your answers count as a test attempt" : ""}
+        Answer all {choiceCount} question{choiceCount === 1 ? "" : "s"} · Pass mark {passPct}%{preview ? " · preview: graded, but not saved" : ""}
       </p>
       {result && (
         <div role="status" className={`mb-5 rounded-xl px-4 py-3 ${result.passed ? "bg-good/15 text-good" : "bg-warn/15 text-warn"}`}>

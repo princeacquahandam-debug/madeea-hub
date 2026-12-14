@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Eye, Layers, ListChecks, Plus, Save, Trash2, Upload } from "lucide-react";
-import { LEVELS, fetchCourseTree, plural, type AnswerKey, type Block, type Course, type Level } from "@/lib/api";
+import { AlertCircle, ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Eye, Layers, ListChecks, Plus, Save, Sparkles, Trash2, Upload } from "lucide-react";
+import { LEVELS, fetchCourseTree, plural, useCourseStats, type AnswerKey, type Block, type Course, type Level } from "@/lib/api";
 import { errText, mediaUrl, supabase, uploadMedia } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { BlockEditor } from "@/components/BlockEditor";
@@ -58,6 +58,7 @@ export default function CourseEditor() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const { me } = useAuth();
+  const stats = useCourseStats();
   const q = useQuery({ queryKey: ["course-draft", id], enabled: !!id, queryFn: () => loadDraft(id!), refetchOnWindowFocus: false });
   const [d, setD] = useState<Draft | null>(null);
   const [orig, setOrig] = useState<string>("");
@@ -108,7 +109,8 @@ export default function CourseEditor() {
       const c = d.course;
       const nextStatus = status ?? c.status;
       const { error: ce } = await supabase.from("acad_courses").update({
-        title: c.title.trim(), description: c.description?.trim() || null, level: c.level, icon: c.icon, cover_path: c.cover_path,
+        title: c.title.trim(), description: c.description?.trim() || null, audience: c.audience?.trim() || null,
+        objectives: (c.objectives ?? "").split("\n").map((x) => x.trim()).filter(Boolean).join("\n") || null, level: c.level, icon: c.icon, cover_path: c.cover_path,
         status: nextStatus, updated_at: new Date().toISOString(),
         published_at: nextStatus === "published" ? c.published_at ?? new Date().toISOString() : c.published_at,
       }).eq("id", c.id);
@@ -178,13 +180,20 @@ export default function CourseEditor() {
         <span className={d.course.status === "published" ? "chip-good" : "chip"}>{d.course.status === "published" ? "Published" : "Draft"}</span>
         {dirty && <span className="chip-warn">Unsaved changes</span>}
         <div className="flex-1" />
-        <button className="btn" onClick={async () => { if (!dirty || (await save())) nav(`/studio/courses/${d.course.id}/preview`); }} disabled={busy}><Eye size={15} />Preview</button>
+        <button className="btn" onClick={async () => { if (!dirty || (await save())) nav(`/preview/${d.course.id}`); }} disabled={busy}><Eye size={15} />Preview as learner</button>
         <button className="btn" onClick={() => save()} disabled={busy || !dirty}><Save size={15} />{busy ? "Saving…" : "Save"}</button>
         {d.course.status === "published"
           ? <button className="btn" onClick={() => save("draft")} disabled={busy}>Unpublish</button>
           : <button className="btn-primary" onClick={() => save("published")} disabled={busy}>Save and publish</button>}
       </div>
       {msg && <p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
+      {(() => {
+        const lp = stats.data?.find((x) => x.course_id === d.course.id)?.live_paths ?? 0;
+        return lp > 0 && d.course.status === "published" ? (
+          <p role="note" className="mb-4 flex gap-2 rounded-lg bg-accent/10 px-3 py-2 text-sm"><AlertCircle size={16} className="mt-0.5 shrink-0 text-accent-soft" />This course is live in {plural(lp, "learning path")}. Learners keep their progress when you edit lessons; removing a lesson or module removes its progress.</p>
+        ) : null;
+      })()}
+      {d.course.ai_generated && <p className="mb-4 flex items-center gap-2 text-xs text-faint"><Sparkles size={13} />Drafted with AI. Have someone who knows the subject check it before publishing.</p>}
 
       <section className="card mb-5 p-5">
         <div className="grid gap-4 md:grid-cols-[1fr_14rem]">
@@ -197,6 +206,15 @@ export default function CourseEditor() {
               <label className="label" htmlFor="cd">Description</label>
               <textarea id="cd" className="textarea" rows={3} value={d.course.description ?? ""} onChange={(e) => setCourse({ description: e.target.value })}
                 placeholder="What the learner will be able to do after this course" />
+            </div>
+            <div>
+              <label className="label" htmlFor="ca">Audience</label>
+              <input id="ca" className="input" placeholder="e.g. New front-line staff" value={d.course.audience ?? ""} onChange={(e) => setCourse({ audience: e.target.value })} />
+            </div>
+            <div>
+              <label className="label" htmlFor="co">Learning objectives · one per line</label>
+              <textarea id="co" className="textarea" rows={3} value={d.course.objectives ?? ""} onChange={(e) => setCourse({ objectives: e.target.value })}
+                placeholder={"Use a professional greeting and active listening\nHandle complaints calmly"} />
             </div>
             <div className="flex flex-wrap gap-3">
               <div>

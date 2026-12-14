@@ -90,6 +90,8 @@ export default function App() {
       <Route path="/assessment/:pathId" element={<Exam />} />
       <Route path="/exam/:pathId" element={<Exam />} />
       <Route path="/studio/courses/:courseId/preview" element={<StaffOnly><Player preview /></StaffOnly>} />
+      {/* PRD 3 addresses: /preview/[course] and /studio/courses/new. */}
+      <Route path="/preview/:courseId" element={<StaffOnly><Player preview /></StaffOnly>} />
       <Route path="*" element={
         <Shell>
           <Routes>
@@ -101,6 +103,7 @@ export default function App() {
             <Route path="/profile" element={<Profile />} />
             <Route path="/studio" element={<StaffOnly><StudioOverview /></StaffOnly>} />
             <Route path="/studio/create" element={<StaffOnly><CreateWithAI /></StaffOnly>} />
+            <Route path="/studio/courses/new" element={<StaffOnly><CreateWithAI /></StaffOnly>} />
             <Route path="/studio/courses" element={<StaffOnly><CourseList /></StaffOnly>} />
             <Route path="/studio/courses/:id" element={<StaffOnly><CourseEditor /></StaffOnly>} />
             <Route path="/studio/paths" element={<StaffOnly><PathList /></StaffOnly>} />
