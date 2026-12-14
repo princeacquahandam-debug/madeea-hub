@@ -10,7 +10,20 @@ export const ACADEMY_URL = ((import.meta.env.VITE_ACADEMY_URL as string | undefi
 /** A one-time sign-in link into the Academy for whoever is signed in here. */
 export async function academySignInUrl(next?: string): Promise<string> {
   if (!supabase) return ACADEMY_URL;
-  const { data, error } = await supabase.functions.invoke("academy-sso", { body: {} });
+  let { data, error } = await supabase.functions.invoke("academy-sso", { body: {} });
+  /* 401: the browser still holds an access token, but its sign-in session
+     has ended on the server (e.g. after the project was paused, or a
+     sign-in time limit). The database keeps accepting that token until it
+     expires, so the Hub looks signed in. Refresh once and retry; if the
+     refresh fails too, the person really has to sign in again (14 Dec 2026). */
+  if ((error as { context?: Response } | null)?.context?.status === 401) {
+    const { data: fresh, error: rErr } = await supabase.auth.refreshSession();
+    if (rErr || !fresh.session) throw new Error("Your sign-in has expired. Sign out of the Hub, sign in again, then open the Academy.");
+    ({ data, error } = await supabase.functions.invoke("academy-sso", { body: {} }));
+    if ((error as { context?: Response } | null)?.context?.status === 401) {
+      throw new Error("Your sign-in has expired. Sign out of the Hub, sign in again, then open the Academy.");
+    }
+  }
   const hash = (data as { token_hash?: string } | null)?.token_hash;
   if (error || !hash) {
     let msg = (data as { error?: string } | null)?.error ?? "Couldn't open the Academy. Try again.";
