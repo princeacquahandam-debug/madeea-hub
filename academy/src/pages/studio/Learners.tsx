@@ -20,7 +20,6 @@ export default function Learners() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [only, setOnly] = useState<"all" | "stalled" | "done">("all");
-  const [invite, setInvite] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [nudging, setNudging] = useState<string | null>(null);
 
@@ -83,8 +82,7 @@ export default function Learners() {
 
   return (
     <>
-      <PageTitle eyebrow="People" title="Learners" sub="Everyone in the academy, with their role, progress and results. Invite new people here or from a learning path."
-        actions={isAdmin ? <button className="btn-primary" onClick={() => setInvite(true)}><UserPlus size={15} />Invite someone</button> : undefined} />
+      <PageTitle eyebrow="People" title="Learners" sub="Everyone in the academy, with their role, progress and results. Invite new people here or from a learning path." />
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat icon={Users} label="Learners" value={all.length} sub={plural(admins, "admin")} />
@@ -113,6 +111,8 @@ export default function Learners() {
         )}
         <p className="mt-2 text-xs text-faint">Stalled: enrolled on an unfinished path and inactive for over 7 days, or not started 3 days after enrolling.{conn.data && !conn.data.email ? " Email isn't set up, so Nudge opens your own email app." : ""}</p>
       </section>
+
+      {isAdmin && <InviteCard emailOn={conn.data ? !!conn.data.email : true} />}
 
       {msg && <p role="status" className={`mb-3 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
       <div className="mb-3 flex flex-wrap gap-2">
@@ -165,7 +165,6 @@ export default function Learners() {
       )}
       <p className="mt-2 text-xs text-faint">People come from Executive OS. To add or remove an account completely, use <a className="underline" href={`${HUB_URL}/admin`} target="_blank" rel="noreferrer">Executive OS &gt; Admin &gt; Team</a>.</p>
       {isAdmin && <PendingInvites />}
-      {invite && <InviteDialog onClose={() => setInvite(false)} />}
     </>
   );
 }
@@ -193,20 +192,19 @@ function EditCell({ value, can, placeholder, onSave }: { value: string | null; c
  * (SI-3.6). People who already use Executive OS don't need one: they open
  * the academy with Continue with Made/EA.
  */
-function InviteDialog({ onClose }: { onClose: () => void }) {
+function InviteCard({ emailOn }: { emailOn: boolean }) {
   const qc = useQueryClient();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("learner");
-  const [sendEmail, setSendEmail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<{ link: string; emailed: boolean; emailError?: string } | null>(null);
+  const [done, setDone] = useState<{ to: string; link: string; emailed: boolean; emailError?: string } | null>(null);
 
   const send = async () => {
-    setBusy(true); setErr(null);
+    setBusy(true); setErr(null); setDone(null);
     const { data, error } = await supabase.functions.invoke("academy-invite", {
-      body: { action: "create", email: email.trim(), full_name: name.trim(), role, send_email: sendEmail },
+      body: { action: "create", email: email.trim(), full_name: name.trim(), role, send_email: emailOn },
     });
     let r = data as { ok?: boolean; link?: string; emailed?: boolean; email_error?: string; error?: string } | null;
     if (error) {
@@ -214,44 +212,41 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
     }
     setBusy(false);
     if (!r?.ok || !r.link) { setErr(r?.error ?? "Couldn't create the invitation."); return; }
-    setDone({ link: r.link, emailed: !!r.emailed, emailError: r.email_error });
+    setDone({ to: email.trim(), link: r.link, emailed: !!r.emailed, emailError: r.email_error });
+    setEmail(""); setName(""); setRole("learner");
     await qc.invalidateQueries({ queryKey: ["people"] });
     await qc.invalidateQueries({ queryKey: ["invites"] });
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={onClose}>
-      <div className="card w-full max-w-md p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Invite">
-        <div className="mb-3 flex items-center"><h2 className="flex-1 text-lg font-bold">Invite to the academy</h2><button className="btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button></div>
-        {done ? (
-          <div className="space-y-3">
-            {done.emailed
-              ? <p className="rounded-lg bg-good/15 px-3 py-2 text-sm text-good">Invitation emailed to <b>{email.trim()}</b>.</p>
-              : <p className="rounded-lg bg-warn/15 px-3 py-2 text-sm text-warn">{done.emailError ?? "Not emailed."} Send them this link another way.</p>}
-            <div>
-              <p className="label">Invitation link · works once, valid 14 days</p>
-              <CopyLink link={done.link} />
-            </div>
-            <button className="btn-primary w-full" onClick={onClose}>Done</button>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div><label className="label" htmlFor="ie">Email</label><input id="ie" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-            <div><label className="label" htmlFor="in">Full name (optional, they can change it)</label><input id="in" className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></div>
-            <div><label className="label" htmlFor="ir">Academy role</label>
-              <select id="ir" className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-                <option value="learner">Learner: takes courses</option>
-                <option value="trainer">Trainer: builds courses and paths, sees progress</option>
-                <option value="admin">Admin: everything, plus roles and settings</option>
-              </select></div>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />Email the invitation now</label>
-            <p className="text-xs text-faint">They set their own name and password from the link. Someone new also joins Executive OS as a team member. People who already use Executive OS don't need an invitation: they use Continue with Made/EA.</p>
-            {err && <p className="text-sm text-accent-soft">{err}</p>}
-            <button className="btn-primary w-full" disabled={busy || !email.trim()} onClick={send}>{busy ? "Inviting…" : "Create invitation"}</button>
-          </div>
-        )}
-      </div>
-    </div>
+    <section className="card mb-4 p-4" aria-labelledby="invite-h">
+      <h2 id="invite-h" className="mb-3 flex items-center gap-2 font-bold"><UserPlus size={16} className="text-accent-soft" />Invite someone</h2>
+      <form className="grid gap-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); if (email.trim() && !busy) void send(); }}>
+        <div><label className="label" htmlFor="ie">Email</label><input id="ie" className="input" type="email" placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+        <div><label className="label" htmlFor="in">Name (optional)</label><input id="in" className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></div>
+        <div><label className="label" htmlFor="ir">Role</label>
+          <select id="ir" className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            <option value="learner">Learner</option>
+            <option value="trainer">Trainer</option>
+            <option value="admin">Admin</option>
+          </select></div>
+        <div className="flex justify-end sm:col-span-3">
+          <button type="submit" className="btn-primary" disabled={busy || !email.trim()}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />}{busy ? "Sending…" : "Send invitation"}</button>
+        </div>
+      </form>
+      {err && <p className="mt-3 text-sm text-accent-soft">{err}</p>}
+      {done && (
+        <div className="mt-3 space-y-2">
+          {done.emailed
+            ? <p className="rounded-lg bg-good/15 px-3 py-2 text-sm text-good">Invitation emailed to <b>{done.to}</b>. The link is below if you'd like to send it another way.</p>
+            : <p className="rounded-lg bg-warn/15 px-3 py-2 text-sm text-warn">{done.emailError ?? "Not emailed."} Send <b>{done.to}</b> this link yourself.</p>}
+          <p className="label">Invitation link · works once, valid 14 days</p>
+          <CopyLink link={done.link} />
+        </div>
+      )}
+      {!emailOn && !done && <p className="mt-3 rounded-lg bg-accent/10 px-3 py-2 text-sm text-muted">Email sending is not set up, so you get a link to copy and send yourself.</p>}
+      <p className="mt-3 text-xs text-faint">Learner takes courses. Trainer builds courses and paths and sees progress. Admin can do everything, including roles and settings. They set their own name and password from the link; people who already use Executive OS don't need an invitation.</p>
+    </section>
   );
 }
 

@@ -26,6 +26,12 @@ const AI_NAME: Record<string, string> = { claude: "Anthropic Claude", deepseek: 
  * 5-question check, with progress shown and any module regenerated on its own.
  * The course is saved as a draft, marked "AI", and opens in the editor.
  */
+/** A course topic from a document: its first real line, else the file name. */
+function topicFrom(text: string, file: string): string {
+  const line = text.split(/\r?\n/).map((l) => l.replace(/^[#*\-\s\d.]+/, "").trim()).find((l) => l.length >= 4 && l.length <= 140 && /[a-z]/i.test(l));
+  return (line ?? file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")).slice(0, 140);
+}
+
 export default function CreateWithAI() {
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -67,6 +73,9 @@ export default function CreateWithAI() {
     }
     setDocs(next);
     setReading(false);
+    // ST-3.2 / screens deck: "Filled in from your documents". Use the first
+    // document's opening line (usually its title) unless a topic is typed.
+    if (!topic.trim() && next.length) setTopic(topicFrom(next[0].text, next[0].name));
   };
 
   const startBlank = async () => {

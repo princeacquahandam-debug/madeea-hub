@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Eraser, KeyRound, PenLine, RefreshCw, Save, ShieldCheck, Upload, Users } from "lucide-react";
+import { AlertTriangle, Award, Check, Eraser, HelpCircle, KeyRound, MessageSquare, PenLine, RefreshCw, Save, ShieldCheck, Upload, Users } from "lucide-react";
 import { HUB_URL } from "@/lib/supabase";
 import { ago, useConnections, useSettings } from "@/lib/api";
 import { errText, mediaUrl, supabase, uploadMedia } from "@/lib/supabase";
@@ -8,9 +8,10 @@ import { useAuth } from "@/lib/auth";
 import { Loading, PageTitle } from "@/components/Shell";
 
 /**
- * Academy settings (16 Nov): who signs the certificate, their title, and the
- * signature itself, uploaded as an image or drawn here (Rowena asked for the
- * written signature on the certificate).
+ * Academy settings, laid out as in the client's Studio Screens deck (slide 11):
+ * Learner experience, then Knowledge checks beside Certificates, one Save bar,
+ * the certificate preview, then Connections and Single sign-on.
+ * The signature (Rowena asked for a written one) is uploaded or drawn here.
  */
 export default function Settings() {
   const { me } = useAuth();
@@ -20,26 +21,36 @@ export default function Settings() {
   const [signer, setSigner] = useState("");
   const [title, setTitle] = useState("");
   const [sig, setSig] = useState<string | null>(null);
+  const [welcome, setWelcome] = useState("");
+  const [pass, setPass] = useState(70);
+  const [reviews, setReviews] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [draw, setDraw] = useState(false);
 
   useEffect(() => {
-    if (s.data) { setName(s.data.academy_name); setSigner(s.data.signer_name ?? ""); setTitle(s.data.signer_title ?? ""); setSig(s.data.signature_path); }
+    if (!s.data) return;
+    setName(s.data.academy_name); setSigner(s.data.signer_name ?? ""); setTitle(s.data.signer_title ?? ""); setSig(s.data.signature_path);
+    setWelcome(s.data.welcome_message ?? ""); setPass(s.data.check_pass_pct ?? 70); setReviews(s.data.reviews_enabled !== false);
   }, [s.data]);
 
   if (s.isLoading) return <Loading />;
   const ws = me?.workspace_id ?? "";
+  const d = s.data;
+  const dirty = !d || name !== d.academy_name || signer !== (d.signer_name ?? "") || title !== (d.signer_title ?? "")
+    || welcome !== (d.welcome_message ?? "") || pass !== (d.check_pass_pct ?? 70) || reviews !== (d.reviews_enabled !== false);
 
   const save = async (signature = sig) => {
+    if (!Number.isInteger(pass) || pass < 1 || pass > 100) { setMsg({ ok: false, text: "The pass mark is a whole number from 1 to 100." }); return; }
     setBusy(true); setMsg(null);
     const { error } = await supabase.from("acad_settings").upsert({
       workspace_id: ws, academy_name: name.trim() || "MadeEA Academy", signer_name: signer.trim() || null, signer_title: title.trim() || null,
-      signature_path: signature, updated_at: new Date().toISOString(),
+      signature_path: signature, welcome_message: welcome.trim() || null, check_pass_pct: pass, reviews_enabled: reviews,
+      updated_at: new Date().toISOString(),
     });
     setBusy(false);
     if (error) setMsg({ ok: false, text: errText(error) });
-    else { setMsg({ ok: true, text: "Saved. New and existing certificates show it." }); await qc.invalidateQueries({ queryKey: ["settings"] }); }
+    else { setMsg({ ok: true, text: "Saved. Learners and certificates show it straight away." }); await qc.invalidateQueries({ queryKey: ["settings"] }); }
   };
 
   const upload = async (file: Blob, ext: string) => {
@@ -48,20 +59,36 @@ export default function Settings() {
   };
 
   const src = mediaUrl(sig);
+  const h2 = "mb-3 flex items-center gap-2 font-bold";
 
   return (
     <>
       <PageTitle eyebrow="Academy" title="Settings" sub="Academy-wide settings that apply to every learner." />
-      <Connections />
-      <SingleSignOn />
-      <LearnerSettings />
-      {msg &&<p className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.ok ? "bg-good/15 text-good" : "bg-accent/15 text-accent-soft"}`}>{msg.text}</p>}
-      <div className="grid gap-4 lg:grid-cols-2">
+
+      <section className="card mb-4 space-y-3 p-5">
+        <h2 className={h2}><MessageSquare size={16} className="text-accent-soft" />Learner experience</h2>
+        <div>
+          <label className="label" htmlFor="ls-welcome">Welcome message on every learner's Overview</label>
+          <textarea id="ls-welcome" className="textarea" rows={2} maxLength={500} placeholder="e.g. Welcome to the Made/EA Academy! Complete your onboarding path in your first two weeks." value={welcome} onChange={(e) => setWelcome(e.target.value)} />
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={reviews} onChange={(e) => setReviews(e.target.checked)} />
+          Let learners rate and review courses
+        </label>
+      </section>
+
+      <div className="mb-4 grid gap-4 lg:grid-cols-2">
+        <section className="card min-w-0 p-5">
+          <h2 className={h2}><HelpCircle size={16} className="text-accent-soft" />Knowledge checks</h2>
+          <label className="label" htmlFor="ls-pass">Pass mark to unlock the next module (%)</label>
+          <input id="ls-pass" type="number" min={1} max={100} className="input" value={pass} onChange={(e) => setPass(Math.round(Number(e.target.value) || 0))} />
+          <p className="mt-2 text-xs text-faint">Final assessments have their own pass mark, time limit and attempts, set in each learning path.</p>
+        </section>
         <section className="card min-w-0 space-y-3 p-5">
-          <h2 className="font-bold">Certificate</h2>
+          <h2 className={h2}><Award size={16} className="text-accent-soft" />Certificates</h2>
+          <div><label className="label" htmlFor="sn">Signatory name</label><input id="sn" className="input" placeholder="e.g. Prince Acquah" value={signer} onChange={(e) => setSigner(e.target.value)} /></div>
+          <div><label className="label" htmlFor="st">Signatory title</label><input id="st" className="input" placeholder="e.g. Head of Learning" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
           <div><label className="label" htmlFor="an">Academy name (top of the certificate)</label><input id="an" className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <div><label className="label" htmlFor="sn">Signed by</label><input id="sn" className="input" placeholder="e.g. Prince Acquah" value={signer} onChange={(e) => setSigner(e.target.value)} /></div>
-          <div><label className="label" htmlFor="st">Their title</label><input id="st" className="input" placeholder="e.g. Founder, MadeEA" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
           <div>
             <p className="label">Signature</p>
             {src ? <img src={src} alt="Signature" className="mb-2 h-20 rounded-lg border border-border bg-white object-contain p-2" /> : <p className="mb-2 text-sm text-faint">None yet.</p>}
@@ -73,25 +100,36 @@ export default function Settings() {
               {src && <button className="btn-ghost" onClick={() => { setSig(null); void save(null); }}>Remove</button>}
             </div>
             {draw && <SignaturePad onDone={(blob) => { setDraw(false); void upload(blob, "png"); }} />}
-            <p className="mt-2 text-xs text-faint">A PNG with a transparent or white background looks best.</p>
-          </div>
-          <button className="btn-primary" onClick={() => save()} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save"}</button>
-        </section>
-        <section className="card min-w-0 p-5">
-          <h2 className="mb-3 font-bold">Preview</h2>
-          <div className="rounded-xl border-4 border-double border-accent/40 bg-white p-6 text-center text-[#1c1c1e]">
-            <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#b8471f]">{name || "MadeEA Academy"}</p>
-            <p className="mt-2 text-xl font-extrabold">Certificate of Completion</p>
-            <p className="mt-4 text-xs text-[#6e6e73]">This certifies that</p>
-            <p className="text-lg font-bold">Learner Name</p>
-            <p className="text-xs text-[#6e6e73]">has successfully completed <b>Learning Path</b></p>
-            <div className="mx-auto mt-5 w-44">
-              {src ? <img src={src} alt="" className="mx-auto h-10 object-contain" /> : <div className="h-10" />}
-              <div className="border-t border-[#1c1c1e] pt-1 text-xs"><p className="font-semibold">{signer || "Signer"}</p><p className="text-[#6e6e73]">{title || "Title"}</p></div>
-            </div>
+            <p className="mt-2 text-xs text-faint">A PNG with a transparent or white background looks best. The signature saves as soon as it's added.</p>
           </div>
         </section>
       </div>
+
+      <div className="sticky bottom-3 z-20 mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface/95 px-4 py-2.5 shadow-sm backdrop-blur">
+        <p className={`min-w-0 flex-1 text-sm ${msg ? (msg.ok ? "text-good" : "text-accent-soft") : "text-muted"}`} role="status">
+          {msg ? msg.text : dirty ? "Unsaved changes" : "All changes saved"}
+        </p>
+        <button className="btn-primary" onClick={() => save()} disabled={busy || !dirty}><Check size={15} />{busy ? "Saving…" : "Save settings"}</button>
+      </div>
+
+      <section className="card mb-4 p-5">
+        <h2 className={h2}><Award size={16} className="text-accent-soft" />Certificate preview</h2>
+        <p className="mb-3 text-sm text-muted">Certificates show the signatory above, the learning path, its courses and the final assessment score. Each has a public verification link.</p>
+        <div className="mx-auto max-w-xl rounded-xl border-4 border-double border-accent/40 bg-white p-6 text-center text-[#1c1c1e]">
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#b8471f]">{name || "MadeEA Academy"}</p>
+          <p className="mt-2 text-xl font-extrabold">Certificate of Completion</p>
+          <p className="mt-4 text-xs text-[#6e6e73]">This certifies that</p>
+          <p className="text-lg font-bold">Learner Name</p>
+          <p className="text-xs text-[#6e6e73]">has successfully completed <b>Learning Path</b></p>
+          <div className="mx-auto mt-5 w-44">
+            {src ? <img src={src} alt="" className="mx-auto h-10 object-contain" /> : <div className="h-10" />}
+            <div className="border-t border-[#1c1c1e] pt-1 text-xs"><p className="font-semibold">{signer || "Signatory"}</p><p className="text-[#6e6e73]">{title || "Title"}</p></div>
+          </div>
+        </div>
+      </section>
+
+      <Connections />
+      <SingleSignOn />
     </>
   );
 }
@@ -356,62 +394,6 @@ function SignaturePad({ onDone }: { onDone: (b: Blob) => void }) {
         <button className="btn-primary" disabled={empty} onClick={() => ref.current!.toBlob((b) => b && onDone(b), "image/png")}>Use this signature</button>
       </div>
     </div>
-  );
-}
-
-/**
- * What learners see (Learner PRD): the welcome message on Overview (LE-1.6),
- * the pass mark for every knowledge check (LE-5.3, default 70%) and whether
- * learners rate courses when they finish them (LE-3.6).
- */
-function LearnerSettings() {
-  const { me } = useAuth();
-  const s = useSettings();
-  const qc = useQueryClient();
-  const [welcome, setWelcome] = useState("");
-  const [pass, setPass] = useState(70);
-  const [reviews, setReviews] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    if (s.data) { setWelcome(s.data.welcome_message ?? ""); setPass(s.data.check_pass_pct ?? 70); setReviews(s.data.reviews_enabled !== false); }
-  }, [s.data]);
-
-  const save = async () => {
-    if (!Number.isInteger(pass) || pass < 1 || pass > 100) { setMsg({ ok: false, text: "The pass mark is a whole number from 1 to 100." }); return; }
-    setBusy(true); setMsg(null);
-    const { error } = await supabase.from("acad_settings").upsert({
-      workspace_id: me?.workspace_id ?? "", welcome_message: welcome.trim() || null, check_pass_pct: pass, reviews_enabled: reviews,
-      updated_at: new Date().toISOString(),
-    });
-    setBusy(false);
-    if (error) setMsg({ ok: false, text: /column/i.test(error.message) ? "Run migration 0116 in Supabase first." : errText(error) });
-    else { setMsg({ ok: true, text: "Saved. Learners see it straight away." }); await qc.invalidateQueries({ queryKey: ["settings"] }); }
-  };
-
-  return (
-    <section className="card mb-4 space-y-3 p-5">
-      <h2 className="font-bold">Learners</h2>
-      <div>
-        <label className="label" htmlFor="ls-welcome">Welcome message on My Learning (optional)</label>
-        <textarea id="ls-welcome" className="textarea" rows={2} maxLength={500} placeholder="e.g. Welcome to the team! Start with New Hire Onboarding this week." value={welcome} onChange={(e) => setWelcome(e.target.value)} />
-      </div>
-      <div className="flex flex-wrap items-end gap-6">
-        <div>
-          <label className="label" htmlFor="ls-pass">Knowledge check pass mark (%)</label>
-          <input id="ls-pass" type="number" min={1} max={100} className="input w-28" value={pass} onChange={(e) => setPass(Math.round(Number(e.target.value) || 0))} />
-        </div>
-        <label className="flex items-center gap-2 pb-2 text-sm">
-          <input type="checkbox" checked={reviews} onChange={(e) => setReviews(e.target.checked)} />
-          Ask learners to rate each course when they finish it
-        </label>
-      </div>
-      <p className="text-xs text-faint">The pass mark applies to every module's knowledge check. A final assessment has its own pass mark, time limit and attempts, set on its learning path.</p>
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn-primary" onClick={save} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save"}</button>
-        {msg && <p className={`text-sm ${msg.ok ? "text-good" : "text-accent-soft"}`}>{msg.text}</p>}
-      </div>
-    </section>
   );
 }
 

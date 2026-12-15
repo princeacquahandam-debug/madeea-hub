@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Link, useLocation } from "react-router-dom";
 import {
-  ArrowLeft, Award, BarChart3, BookOpen, ChevronDown, ExternalLink, LayoutDashboard, LogOut, Menu,
-  Route as RouteIcon, Settings as SettingsIcon, Sparkles, Star, User, Users, X,
+  ArrowLeft, Award, BarChart3, BookOpen, ChevronDown, ExternalLink, LayoutDashboard, LogOut,
+  Route as RouteIcon, Settings as SettingsIcon, Sparkles, Star, User, Users,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { HUB_URL } from "@/lib/supabase";
@@ -85,6 +85,34 @@ function StudioNav({ onPick }: { onPick: () => void }) {
   );
 }
 
+/**
+ * Studio on phones (Studio Screens deck, phone slides): the sidebar becomes a
+ * row of tabs under the header that scrolls sideways. The open tab is kept in view.
+ */
+function StudioTabs() {
+  const { isAdmin } = useAuth();
+  const { pathname } = useLocation();
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [pathname]);
+  const items = studioGroups.flatMap((g) => g.items).filter((i) => !i.adminOnly || isAdmin);
+  return (
+    <nav ref={ref} aria-label="Studio" className="no-print flex gap-1 overflow-x-auto border-t border-border px-3 py-2 [scrollbar-width:none] lg:hidden">
+      {items.map((n) => (
+        <NavLink key={n.to} to={n.to} end={n.end}
+          className={({ isActive }) => `flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${isActive ? "bg-accent-bg font-semibold text-accent-soft" : "text-muted"}`}>
+          <n.icon size={15} />{n.label}
+        </NavLink>
+      ))}
+      <NavLink to="/studio/create"
+        className={({ isActive }) => `flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${isActive ? "bg-accent-bg font-semibold text-accent-soft" : "text-muted"}`}>
+        <Sparkles size={15} />Create with AI
+      </NavLink>
+    </nav>
+  );
+}
+
 /** Account menu: who is signed in, how, and the way back to Executive OS (Abder's Phase 1 design). */
 function AccountMenu() {
   const { me, signOut, method } = useAuth();
@@ -130,36 +158,22 @@ export function Shell({ children }: { children: ReactNode }) {
   const { isStaff } = useAuth();
   const { pathname } = useLocation();
   const inStudio = pathname.startsWith("/studio");
-  const [drawer, setDrawer] = useState(false);
   useEffect(() => watchSystemTheme(), []);
-  useEffect(() => { setDrawer(false); }, [pathname]);
 
-  const nav = inStudio ? <StudioNav onPick={() => setDrawer(false)} /> : <LearnerNav onPick={() => setDrawer(false)} />;
+  const nav = inStudio ? <StudioNav onPick={() => {}} /> : <LearnerNav onPick={() => {}} />;
 
   return (
     <div className="min-h-screen lg:flex">
-      {/* Sidebar: always on wide screens, a drawer on phones. */}
+      {/* Sidebar on wide screens. */}
       <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface px-3 py-4 lg:flex">
         <Link to={inStudio ? "/studio" : "/"} className="mb-6 px-2.5"><Wordmark /></Link>
         <nav className="flex flex-col">{nav}</nav>
       </aside>
-      {drawer && (
-        <div className="no-print fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setDrawer(false)}>
-          <aside className="h-full w-72 max-w-[85vw] overflow-y-auto bg-surface px-3 py-4" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-6 flex items-center justify-between px-2.5">
-              <Wordmark />
-              <button className="btn-ghost" onClick={() => setDrawer(false)} aria-label="Close menu"><X size={17} /></button>
-            </div>
-            <nav className="flex flex-col">{nav}</nav>
-          </aside>
-        </div>
-      )}
 
       <div className="min-w-0 flex-1">
         <header className="no-print sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
           <div className="flex h-14 items-center gap-2 px-4 lg:px-6">
-            {/* Learners get the bottom bar on phones; Studio keeps the menu. */}
-            {inStudio && <button className="btn-ghost lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu"><Menu size={18} /></button>}
+            {/* Phones: learners get the bottom bar, the Studio gets a row of tabs under the header. */}
             <Link to={inStudio ? "/studio" : "/"} className="lg:hidden"><Wordmark /></Link>
             <div className="flex-1" />
             {isStaff && (
@@ -171,6 +185,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <a href={HUB_URL} className="btn hidden md:inline-flex" title="Back to Executive OS (MadeEA Hub)"><ArrowLeft size={14} />Executive OS</a>
             <AccountMenu />
           </div>
+          {inStudio && <StudioTabs />}
         </header>
         <main className={`mx-auto max-w-6xl px-4 py-6 lg:px-8 ${inStudio ? "" : "pb-24 lg:pb-6"}`}>{children}</main>
       </div>
