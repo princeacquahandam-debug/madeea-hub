@@ -7,6 +7,9 @@ export const MAX_FILES = 4;
 export const MAX_BYTES = 4 * 1024 * 1024;
 export const ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv";
 
+/** A PDF's title: the largest text near the top of page 1, joined across lines. */
+export const pdfTitles = new WeakMap<File, string>();
+
 export async function extractText(file: File): Promise<string> {
   const name = file.name;
   const ext = (name.split(".").pop() ?? "").toLowerCase();
@@ -28,7 +31,16 @@ export async function extractText(file: File): Promise<string> {
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
-      pages.push(content.items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ").trim());
+      if (i === 1) {
+        const runs = content.items.slice(0, 40).filter((it) => "str" in it && it.str.trim()) as { str: string; transform: number[] }[];
+        const size = (it: { transform: number[] }) => Math.abs(it.transform[3]);
+        const max = Math.max(0, ...runs.map(size));
+        const title = runs.filter((it) => size(it) >= max * 0.95).map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
+        if (title.length >= 4 && title.length <= 160) pdfTitles.set(file, title);
+      }
+      // Keep the PDF's line breaks (hasEOL): the first line is usually the title.
+      pages.push(content.items.map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : "") : "")).join(" ")
+        .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim());
     }
     const text = pages.join("\n\n").trim();
     if (text.replace(/\s/g, "").length < Math.max(80, doc.numPages * 20)) {

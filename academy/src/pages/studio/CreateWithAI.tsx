@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowDown, ArrowUp, Check, Eye, FileText, Loader2, PenLine, Plus, RefreshCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { LEVELS, callFn, plural, useConnections, type Level } from "@/lib/api";
 import { errText, supabase } from "@/lib/supabase";
-import { ACCEPT, MAX_FILES, extractText } from "@/lib/docs";
+import { ACCEPT, MAX_FILES, extractText, pdfTitles } from "@/lib/docs";
 import { PageTitle } from "@/components/Shell";
 
 interface OutlineModule { id: string; title: string; summary: string; lessons: string[] }
@@ -14,7 +14,7 @@ interface GenModule {
   flashcards: { front: string; back: string }[];
   questions: { prompt: string; choices: string[]; correct_index: number; explanation: string }[];
 }
-interface Doc { name: string; chars: number; text: string }
+interface Doc { name: string; chars: number; text: string; title?: string }
 type ModState = { status: "waiting" | "writing" | "done" | "error"; error?: string; secs?: number; lessons?: number; cards?: number; questions?: number };
 
 const AI_NAME: Record<string, string> = { claude: "Anthropic Claude", deepseek: "DeepSeek", openai: "OpenAI" };
@@ -29,7 +29,11 @@ const AI_NAME: Record<string, string> = { claude: "Anthropic Claude", deepseek: 
 /** A course topic from a document: its first real line, else the file name. */
 function topicFrom(text: string, file: string): string {
   const line = text.split(/\r?\n/).map((l) => l.replace(/^[#*\-\s\d.]+/, "").trim()).find((l) => l.length >= 4 && l.length <= 140 && /[a-z]/i.test(l));
-  return (line ?? file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")).slice(0, 140);
+  if (line) return line.slice(0, 140);
+  // No clear title line: the opening words, up to the first full stop.
+  const words = text.replace(/\s+/g, " ").trim().split(" ").slice(0, 14).join(" ");
+  const lead = words.split(/(?<=[.!?])\s/)[0];
+  return (lead.length >= 4 ? lead : file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")).slice(0, 140);
 }
 
 export default function CreateWithAI() {
@@ -68,14 +72,14 @@ export default function CreateWithAI() {
     for (const f of files) {
       try {
         const text = await extractText(f);
-        next.push({ name: f.name, chars: text.length, text });
+        next.push({ name: f.name, chars: text.length, text: text, title: pdfTitles.get(f) });
       } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     }
     setDocs(next);
     setReading(false);
     // ST-3.2 / screens deck: "Filled in from your documents". Use the first
     // document's opening line (usually its title) unless a topic is typed.
-    if (!topic.trim() && next.length) setTopic(topicFrom(next[0].text, next[0].name));
+    if (!topic.trim() && next.length) setTopic(next[0].title ?? topicFrom(next[0].text, next[0].name));
   };
 
   const startBlank = async () => {
