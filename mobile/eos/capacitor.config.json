@@ -1,0 +1,22 @@
+{
+  "appId": "io.madeea.eos",
+  "appName": "MadeEA",
+  "webDir": "www",
+  "server": {
+    "url": "https://hub.madeea.io",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "always",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native"
+    }
+  }
+}

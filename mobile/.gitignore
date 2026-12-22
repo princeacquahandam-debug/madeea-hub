@@ -1,0 +1,4 @@
+node_modules/
+*/ios/App/CapApp-SPM/symlinks/
+*/android/app/build/
+*/android/.gradle/

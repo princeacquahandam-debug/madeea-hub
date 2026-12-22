@@ -1,0 +1,22 @@
+{
+  "appId": "io.madeea.academy",
+  "appName": "MadeEA Academy",
+  "webDir": "www",
+  "server": {
+    "url": "https://academy.madeea.io",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "always",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native"
+    }
+  }
+}

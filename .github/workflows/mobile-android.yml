@@ -1,0 +1,52 @@
+# Builds the two Android test apps (Executive OS and the Academy) as APK files
+# that anyone on the team can install on an Android phone for testing.
+#
+# Runs when anything under mobile/ changes, or by hand from GitHub:
+# Actions > "Mobile: Android test builds" > Run workflow.
+# The APKs are attached to the run under "Artifacts".
+#
+# These are debug builds for testing only. The Google Play upload (an .aab
+# signed with the company's upload key) is a separate step.
+name: "Mobile: Android test builds"
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["mobile/**", ".github/workflows/mobile-android.yml"]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [eos, academy]
+    defaults:
+      run:
+        working-directory: mobile/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install
+        run: npm ci
+      - name: Copy the app settings into the Android project
+        run: npx cap sync android
+      - name: Build the APK
+        working-directory: mobile/${{ matrix.app }}/android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Name the file
+        run: |
+          mkdir -p ../../out
+          cp android/app/build/outputs/apk/debug/app-debug.apk "../../out/MadeEA-${{ matrix.app }}-test-${GITHUB_RUN_NUMBER}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MadeEA-${{ matrix.app }}-android-test
+          path: out/*.apk
+          retention-days: 30
