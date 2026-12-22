@@ -28,7 +28,10 @@ export function Badge({ tone, children }: { tone?: string; children: ReactNode }
 
 export function PageHeader({ title, subtitle, action, titleAside }: { title: string; subtitle?: string; action?: ReactNode; titleAside?: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-4 mb-6">
+    /* flex-wrap: on a phone the action buttons drop to their own line instead
+       of squeezing the title and any titleAside chips into a narrow column
+       (store screenshots, 22 Dec 2026: Tasks chips overlapped at 360-430px). */
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-6">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="display text-3xl">{title}</h1>

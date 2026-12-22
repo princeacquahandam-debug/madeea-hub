@@ -1096,7 +1096,7 @@ export default function Tasks() {
                 onClick={() => { track("ai_action_clicked", { action: label, page: "/tasks" }); void run(); }}
                 disabled={!(label === "Break down a task" ? visible : scoped).some((t) => t.status !== "done") || (label === "Prioritize board" && prioritizing) || (label === "Find stuck tasks" && findingStuck)}
                 className={cn(
-                  "flex h-8 items-center gap-1.5 rounded-full border border-accent/50 bg-[var(--nav-active-bg)] px-3 text-xs font-semibold text-[color:var(--nav-active-text)] transition-colors hover:border-accent hover:bg-accent hover:text-white disabled:pointer-events-none disabled:opacity-40",
+                  "flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-accent/50 bg-[var(--nav-active-bg)] px-3 text-xs font-semibold text-[color:var(--nav-active-text)] transition-colors hover:border-accent hover:bg-accent hover:text-white disabled:pointer-events-none disabled:opacity-40",
                   !tried && "ai-attention",
                 )}
               >
