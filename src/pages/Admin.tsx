@@ -11,6 +11,7 @@ import { teamWorkload, unassignedCount } from "@/lib/team";
 import { useMemberTimeZones } from "@/data/memberTimeZones";
 import { localTime, zoneOffset } from "@/lib/timezones";
 import { zoneCity } from "@/lib/userTimeZone";
+import { DeletionRequestsPanel } from "@/components/DeleteAccount";
 
 function fmtDate(s: string) {
   const d = new Date(s);
@@ -176,6 +177,8 @@ export default function Admin() {
       </div>
 
       {/* Invite */}
+      <DeletionRequestsPanel />
+
             {/* Who is carrying what. Derived from real assignments, not a stored number. */}
       <section className="card mb-4 p-5">
         <div className="mb-3 flex items-center justify-between">

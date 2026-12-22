@@ -18,6 +18,7 @@ import { APP_VERSION } from "@/lib/changelog";
 import { TimeZoneSettings } from "@/components/TimeZoneSettings";
 import { AccountCard } from "@/components/AccountCard";
 import { ACADEMY_LIVE } from "@/lib/features";
+import { DeleteAccountCard } from "@/components/DeleteAccount";
 
 const DAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
 
@@ -310,6 +311,9 @@ export default function Settings() {
             <LogOut size={15} /> Sign out
           </button>
         </section>
+
+        {/* App Store / Google Play: account deletion from inside the app (0119). */}
+        <DeleteAccountCard userId={user?.id} />
       </div>
     </div>
   );

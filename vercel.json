@@ -25,6 +25,10 @@
       "destination": "/terms.html"
     },
     {
+      "source": "/delete-account",
+      "destination": "/delete-account.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

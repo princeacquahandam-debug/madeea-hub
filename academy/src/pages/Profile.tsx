@@ -8,6 +8,7 @@ import { errText, supabase } from "@/lib/supabase";
 import { setThemeChoice, type ThemeChoice } from "@/lib/theme";
 import { Loading, PageTitle } from "@/components/Shell";
 import { Stars } from "@/components/RateCourse";
+import { DeleteAccountCard } from "@/components/DeleteAccount";
 
 /** Profile & settings (Learner PRD 06.9, LE-9.1 to 9.4). */
 export default function Profile() {
@@ -166,6 +167,9 @@ export default function Profile() {
           </ul>
         )}
       </section>
+
+      {/* App Store / Google Play: account deletion from inside the app (0119). */}
+      <DeleteAccountCard userId={me?.user_id} />
 
       {/* The save bar from the design: always in reach, says whether anything is unsaved. */}
       <div className="fixed inset-x-0 bottom-16 z-20 px-3 lg:bottom-4 lg:left-60">

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, Check, LogOut, Loader2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { AccountCard } from "@/components/AccountCard";
+import { DeleteAccountCard } from "@/components/DeleteAccount";
 
 /**
  * The client's own account settings: their password, and the way out.
@@ -34,7 +35,7 @@ const MIN_LEN = 8;
    said otherwise (QA re-test NEW-03, 20 Nov 2026). */
 export function ClientSettings({ email, name, addedByOwner = false }: { email?: string; name?: string; addedByOwner?: boolean }) {
   const giver = addedByOwner ? "the account owner" : "your assistant";
-  const { updatePassword, signOut, demo } = useAuth();
+  const { user, updatePassword, signOut, demo } = useAuth();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -176,6 +177,9 @@ export function ClientSettings({ email, name, addedByOwner = false }: { email?: 
           <LogOut size={15} /> Sign out
         </button>
       </section>
+
+      {/* App Store / Google Play: account deletion from inside the app (0119). */}
+      <DeleteAccountCard userId={user?.id} />
     </div>
   );
 }
