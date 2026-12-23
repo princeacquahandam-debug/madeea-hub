@@ -1,0 +1,77 @@
+# Builds the two Android apps for Google Play: a signed .aab (the file you
+# upload to Play Console) and a signed release .apk (to install on a phone and
+# check the exact release build before uploading).
+#
+# Run by hand only: Actions > "Mobile: Android release (Google Play)" > Run workflow.
+# The files are attached to the run under "Artifacts".
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   MADEEA_UPLOAD_KEYSTORE_B64  the upload key (.p12) as base64
+#   MADEEA_UPLOAD_PASSWORD      its password
+# Both live in the team's secrets folder (madeea-android-upload-key.*), never in the repo.
+#
+# versionCode = this workflow's run number, so every run is higher than the last
+# (Play refuses an upload whose versionCode it has already seen).
+name: "Mobile: Android release (Google Play)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version shown in the store, e.g. 1.0 or 1.0.1"
+        required: true
+        default: "1.0"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [eos, academy]
+    defaults:
+      run:
+        working-directory: mobile/${{ matrix.app }}
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: ${{ inputs.version_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Load the upload key
+        env:
+          KEY_B64: ${{ secrets.MADEEA_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEY_B64" ]; then
+            echo "::error::Secret MADEEA_UPLOAD_KEYSTORE_B64 is missing (see the top of this file)."; exit 1
+          fi
+          echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/upload.p12"
+          echo "MADEEA_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
+      - name: Install
+        run: npm ci
+      - name: Copy the app settings into the Android project
+        run: npx cap sync android
+      - name: Build the signed release (.aab and .apk)
+        working-directory: mobile/${{ matrix.app }}/android
+        env:
+          MADEEA_UPLOAD_PASSWORD: ${{ secrets.MADEEA_UPLOAD_PASSWORD }}
+        run: chmod +x gradlew && ./gradlew bundleRelease assembleRelease --no-daemon
+      - name: Name the files
+        run: |
+          mkdir -p ../../out
+          cp android/app/build/outputs/bundle/release/app-release.aab "../../out/MadeEA-${{ matrix.app }}-${VERSION_NAME}-${VERSION_CODE}.aab"
+          cp android/app/build/outputs/apk/release/app-release.apk "../../out/MadeEA-${{ matrix.app }}-${VERSION_NAME}-${VERSION_CODE}-release.apk"
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MadeEA-${{ matrix.app }}-android-release
+          path: out/*
+          retention-days: 90

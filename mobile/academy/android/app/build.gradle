@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "io.madeea.academy"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Play needs a higher versionCode on every upload: the release workflow
+        // passes VERSION_CODE (its run number). Local builds stay at 1.
+        versionCode((System.getenv("VERSION_CODE") ?: "1").toInteger())
+        versionName(System.getenv("VERSION_NAME") ?: "1.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +24,24 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Google Play upload key (one key for both MadeEA apps). Only set when the
+    // release workflow provides it; the key itself never goes in the repo.
+    signingConfigs {
+        if (System.getenv("MADEEA_UPLOAD_KEYSTORE")) {
+            release {
+                storeFile file(System.getenv("MADEEA_UPLOAD_KEYSTORE"))
+                storeType "pkcs12"
+                storePassword System.getenv("MADEEA_UPLOAD_PASSWORD")
+                keyAlias "upload"
+                keyPassword System.getenv("MADEEA_UPLOAD_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (System.getenv("MADEEA_UPLOAD_KEYSTORE")) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

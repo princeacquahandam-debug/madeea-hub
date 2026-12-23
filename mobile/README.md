@@ -24,6 +24,20 @@ allow "Install unknown apps" for the browser or Files app when asked.
 On a PC with Android Studio instead: `cd mobile/eos && npm ci && npm run android:apk`
 (the file is in `android/app/build/outputs/apk/debug/`).
 
+## Android release build (Google Play)
+
+GitHub > Actions > "Mobile: Android release (Google Play)" > Run workflow, enter
+the version (e.g. `1.0`). Each app gets a signed `.aab` (upload this to Play
+Console) and a signed release `.apk` (install it on a phone first to check it).
+
+Both apps are signed with one upload key (alias `upload`, PKCS12). The key and
+its password are kept outside the repo, in the team's secrets folder
+(`madeea-android-upload-key.p12` / `.txt`), and in two repository secrets:
+`MADEEA_UPLOAD_KEYSTORE_B64` (the .p12 as base64) and `MADEEA_UPLOAD_PASSWORD`.
+Turn on **Play App Signing** when creating each app in Play Console (it is the
+default), so Google holds the final signing key and this upload key can be
+reset through Play support if it is ever lost.
+
 ## iPhone test build (TestFlight)
 
 Needs a Mac with Xcode, and the company Apple Developer account approved.
@@ -48,7 +62,8 @@ Made from `assets/icon.png` (the MadeEA mark). To regenerate: `npm run icons`.
 - [ ] Sign in with Apple: only required by Apple when an app offers sign-in with
       Google or another outside account. Both apps sign in with email and
       password only, so it is not required today.
-- [ ] Release signing: Android upload key (keep it safe, it can't be replaced
-      easily) and the Apple distribution certificate
+- [x] Release signing: Android upload key (done 23 Dec, see "Android release build").
+      Still to do: the Apple distribution certificate (made in Xcode on the Mac)
 - [ ] Store listings: screenshots, description, support URL, privacy answers
-- [ ] A reviewer test login for Apple and Google (use a test account, not a real one)
+- [x] A reviewer test login for Apple and Google (App Review test account, made 22 Dec;
+      password in the team's secrets folder)
